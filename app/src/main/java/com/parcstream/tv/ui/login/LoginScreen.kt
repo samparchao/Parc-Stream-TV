@@ -57,7 +57,7 @@ fun LoginScreen(onDone: () -> Unit) {
         scope.launch {
             runCatching { app.repository.login(email, password) }
                 .onSuccess { onDone() }
-                .onFailure { error = it.message ?: "Couldn't sign in. Check your connection and try again." }
+                .onFailure { error = explain(it) }
             busy = false
         }
     }
@@ -117,3 +117,14 @@ private fun Field(
 
 @Suppress("unused")
 private val keepScreenImport = Screen.Login
+
+/** Says what actually went wrong, so a failed sign-in can be fixed instead of guessed at. */
+private fun explain(error: Throwable): String = when (error) {
+    is com.parcstream.tv.data.StremioApiException -> error.message ?: "Stremio refused the sign-in."
+    is java.net.UnknownHostException -> "Can't reach Stremio (api.strem.io). Check the TV's Wi-Fi and DNS."
+    is javax.net.ssl.SSLException -> "Secure connection to Stremio failed. Check the TV's date and time in Settings."
+    is java.net.SocketTimeoutException -> "Stremio took too long to answer. Try again."
+    is com.parcstream.tv.data.HttpException -> "Stremio answered with an error (${error.code}). Try again in a minute."
+    is kotlinx.serialization.SerializationException, is IllegalArgumentException -> "Stremio sent an answer the app couldn't read (${error.javaClass.simpleName})."
+    else -> "Couldn't sign in: ${error.javaClass.simpleName}${error.message?.let { " – $it" } ?: ""}"
+}
