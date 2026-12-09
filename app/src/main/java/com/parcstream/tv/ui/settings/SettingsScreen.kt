@@ -1,0 +1,237 @@
+package com.parcstream.tv.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Text
+import com.parcstream.tv.BuildConfig
+import com.parcstream.tv.data.Settings
+import com.parcstream.tv.player.DeviceCapabilities
+import com.parcstream.tv.ui.Screen
+import com.parcstream.tv.ui.app
+import com.parcstream.tv.ui.components.ParcButton
+import com.parcstream.tv.ui.components.ScreenPadding
+import com.parcstream.tv.ui.components.SettingRow
+import com.parcstream.tv.ui.components.TopBar
+import com.parcstream.tv.ui.theme.Parc
+import com.parcstream.tv.ui.theme.Type
+import com.parcstream.tv.update.UpdateState
+import kotlinx.coroutines.launch
+
+private val QUALITIES = listOf(720 to "720p", 1080 to "1080p", 2160 to "4K")
+private val COUNTDOWNS = listOf(3, 5, 8, 10)
+private val SPEEDS = listOf<Double?>(null, 5.0, 15.0, 30.0, 80.0)
+
+private fun speedLabel(mbps: Double?, measured: Double?) = when (mbps) {
+    null -> if (measured != null) "Measured: about ${measured.toInt()} Mbps" else "Measure it for me"
+    5.0 -> "Slow (about 5 Mbps)"
+    15.0 -> "OK (about 15 Mbps)"
+    30.0 -> "Good (about 30 Mbps)"
+    80.0 -> "Fast (80 Mbps or more)"
+    else -> "About ${mbps.toInt()} Mbps"
+}
+
+private fun <T> List<T>.next(current: T): T = this[(indexOf(current) + 1).mod(size)]
+
+@Composable
+private fun Section(title: String) {
+    Text(title.uppercase(), style = Type.tag, color = Parc.TextMuted, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
+}
+
+@Composable
+fun SettingsScreen() {
+    val app = app()
+    val repo = app.repository
+    val settings by repo.prefs.settings.collectAsState()
+    val session by repo.session.collectAsState()
+    val addons by repo.addons.collectAsState()
+    val scope = rememberCoroutineScope()
+    val update by app.updater.state.collectAsState()
+    fun change(block: (Settings) -> Settings) = repo.prefs.update(block)
+    val passthrough = remember { DeviceCapabilities.passthroughFormats(app.context) }
+    val hdr = remember { DeviceCapabilities.hdrTypes(app.context) }
+    var addonMessage by remember { mutableStateOf<String?>(null) }
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar(Screen.Settings, onOpen = app.navigator::open)
+        LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = ScreenPadding, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(0.62f),
+        ) {
+            item {
+                Section("Account")
+                if (session == null) {
+                    SettingRow("Sign in", onClick = { app.navigator.open(Screen.Login) }, description = "Brings your Stremio add-ons, debrid settings and Continue watching.")
+                } else {
+                    SettingRow(
+                        "Signed in as ${session?.email ?: "your account"}",
+                        onClick = { scope.launch { repo.logout() } },
+                        value = "Sign out",
+                    )
+                }
+            }
+            item {
+                Section("Choosing a stream")
+                SettingRow(
+                    "Highest quality to use",
+                    onClick = { change { it.copy(maxQuality = QUALITIES.map { q -> q.first }.next(it.maxQuality)) } },
+                    description = if (settings.maxQuality == 2160) "4K streams only show up once 4K is also on in your debrid service's settings."
+                    else "Streams above this are hidden, so nobody picks one that buffers.",
+                    value = QUALITIES.first { it.first == settings.maxQuality }.second,
+                )
+            }
+            item {
+                SettingRow(
+                    "Preferred source",
+                    onClick = { change { it.copy(sourceOrder = it.sourceOrder.reversed()) } },
+                    description = "Breaks ties when two streams are equally good.",
+                    value = if (settings.sourceOrder.firstOrNull() == "torrentio") "Torrentio first" else "Comet first",
+                )
+            }
+            item {
+                SettingRow(
+                    "Your internet speed",
+                    onClick = { change { it.copy(connectionMbps = SPEEDS.next(it.connectionMbps)) } },
+                    description = "Files too big for this speed move down the list, so playback doesn't stop to buffer.",
+                    value = speedLabel(settings.connectionMbps, repo.prefs.measuredMbps),
+                )
+            }
+            item {
+                SettingRow(
+                    "Only show ready-to-play streams",
+                    onClick = { change { it.copy(cachedOnly = !it.cachedOnly) } },
+                    description = "Hides streams your debrid hasn't cached yet, the ones that take minutes to start.",
+                    checked = settings.cachedOnly,
+                )
+            }
+            item {
+                SettingRow(
+                    "Start the best stream automatically",
+                    onClick = { change { it.copy(autoStart = !it.autoStart) } },
+                    description = "Plays the best match after a short countdown. Any arrow key stops it.",
+                    checked = settings.autoStart,
+                )
+            }
+            if (settings.autoStart) item {
+                SettingRow("Countdown before it starts", onClick = { change { it.copy(countdownSeconds = COUNTDOWNS.next(it.countdownSeconds)) } }, value = "${settings.countdownSeconds} seconds")
+            }
+            item {
+                Section("TV, sound and watching")
+                SettingRow(
+                    "Match the film's frame rate",
+                    onClick = { change { it.copy(matchFrameRate = !it.matchFrameRate) } },
+                    description = if (DeviceCapabilities.supportsFrameRateSwitching(app.context)) "Switches the TV to 24 Hz for films, so slow pans don't judder. The screen blinks once."
+                    else "This TV doesn't report switchable refresh rates, so this has no effect here.",
+                    checked = settings.matchFrameRate,
+                )
+            }
+            item {
+                SettingRow(
+                    "Surround sound passthrough",
+                    onClick = { change { it.copy(audioPassthrough = !it.audioPassthrough) } },
+                    description = if (passthrough.isNotEmpty()) "Sends ${passthrough.joinToString(", ")} straight to your soundbar. Turn off if a film plays without sound."
+                    else "Sends Dolby and DTS straight to your soundbar. None was detected right now.",
+                    checked = settings.audioPassthrough,
+                )
+            }
+            item {
+                SettingRow(
+                    "HDR and Dolby Vision",
+                    onClick = {},
+                    description = if (hdr.isNotEmpty()) "This TV shows ${hdr.joinToString(", ")}. Formats it can't show move down the list."
+                    else "This TV doesn't report HDR, so HDR streams move down the list.",
+                )
+            }
+            item {
+                SettingRow(
+                    "Remember audio and subtitles per show",
+                    onClick = { change { it.copy(rememberTracks = !it.rememberTracks) } },
+                    description = "Keeps the language and subtitles you picked for every episode after.",
+                    checked = settings.rememberTracks,
+                )
+            }
+            item {
+                SettingRow(
+                    "Play the next episode automatically",
+                    onClick = { change { it.copy(bingeWatching = !it.bingeWatching) } },
+                    checked = settings.bingeWatching,
+                )
+            }
+            item {
+                SettingRow(
+                    "Ask “Are you still watching?”",
+                    onClick = { change { it.copy(stillWatching = !it.stillWatching) } },
+                    description = "After three episodes in a row without touching the remote, pauses and asks.",
+                    checked = settings.stillWatching,
+                )
+            }
+            item {
+                Section("Your add-ons")
+                if (addons.isEmpty()) Text("Loading…", style = Type.body, color = Parc.TextMuted)
+            }
+            addons.forEach { addon ->
+                item(key = addon.transportUrl) {
+                    val what = addon.manifest.resources.mapNotNull { r ->
+                        (r as? kotlinx.serialization.json.JsonPrimitive)?.content ?: (r as? kotlinx.serialization.json.JsonObject)?.get("name")?.toString()?.trim('"')
+                    }.distinct().joinToString(", ")
+                    val guestAddon = session == null && addon.transportUrl in repo.prefs.guestAddonUrls
+                    SettingRow(
+                        addon.manifest.name.ifBlank { addon.manifest.id },
+                        onClick = { if (guestAddon) { repo.removeGuestAddon(addon.transportUrl); addonMessage = "Removed ${addon.manifest.name}." } },
+                        description = what.ifBlank { null },
+                        value = if (guestAddon) "Remove" else null,
+                    )
+                }
+            }
+            item {
+                if (addonMessage != null) Text(addonMessage!!, style = Type.body, color = Parc.TextMuted)
+                Text(
+                    if (session != null) "Add or remove add-ons in Stremio or at stremio.com; they appear here after the next refresh."
+                    else "Sign in to use the add-ons from your Stremio account.",
+                    style = Type.small, color = Parc.TextDim, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            item {
+                Section("About")
+                SettingRow(
+                    "Parc Stream ${BuildConfig.VERSION_NAME}",
+                    onClick = { if (update is UpdateState.Available) app.updater.install() else scope.launch { app.updater.check(force = true) } },
+                    description = when (val u = update) {
+                        UpdateState.Idle -> "Tap to check for a new version."
+                        UpdateState.Checking -> "Checking…"
+                        UpdateState.UpToDate -> "You're on the latest version."
+                        is UpdateState.Available -> "Version ${u.version} is out."
+                        is UpdateState.Downloading -> "Downloading… ${(u.progress * 100).toInt()}%"
+                        UpdateState.Installing -> "Opening the installer…"
+                        is UpdateState.Failed -> u.message
+                    },
+                    value = if (update is UpdateState.Available) "Update now" else "Check",
+                )
+                SettingRow(
+                    "Check for updates on start-up",
+                    onClick = { change { it.copy(checkUpdates = !it.checkUpdates) } },
+                    checked = settings.checkUpdates,
+                )
+            }
+            item {
+                Row(Modifier.padding(top = 20.dp, bottom = 80.dp)) {
+                    ParcButton("Refresh library and add-ons", onClick = { repo.refreshInBackground() })
+                }
+            }
+        }
+    }
+}

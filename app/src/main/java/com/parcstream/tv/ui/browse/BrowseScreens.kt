@@ -1,0 +1,225 @@
+package com.parcstream.tv.ui.browse
+
+import kotlinx.coroutines.async
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import com.parcstream.tv.data.Addon
+import com.parcstream.tv.data.MetaPreview
+import com.parcstream.tv.ui.Screen
+import com.parcstream.tv.ui.app
+import com.parcstream.tv.ui.components.CenterMessage
+import com.parcstream.tv.ui.components.PosterCard
+import com.parcstream.tv.ui.components.PosterWidth
+import com.parcstream.tv.ui.components.ScreenPadding
+import com.parcstream.tv.ui.components.TopBar
+import com.parcstream.tv.ui.home.toPreview
+import com.parcstream.tv.ui.theme.Parc
+import com.parcstream.tv.ui.theme.Type
+
+@Composable
+private fun PosterGrid(items: List<MetaPreview>, state: LazyGridState, progress: Map<String, Float>, modifier: Modifier = Modifier) {
+    val app = app()
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(PosterWidth + 8.dp),
+        state = state,
+        contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 120.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.fillMaxSize(),
+    ) {
+        items(items, key = { it.id }) { meta ->
+            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f)
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Parc.Text else Parc.Surface,
+            contentColor = if (selected) Parc.OnFocus else Parc.Text,
+            focusedContainerColor = Parc.Focus,
+            focusedContentColor = Parc.OnFocus,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+    ) {
+        Text(text, style = Type.bodyStrong, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
+    }
+}
+
+/** Movies or Series: a grid of one add-on catalog, with genre chips when it has them. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun BrowseScreen(screen: Screen, type: String) {
+    val app = app()
+    val repo = app.repository
+    val addons by repo.addons.collectAsState()
+    val library by repo.library.collectAsState()
+
+    val sources = remember(addons, type) {
+        addons.flatMap { addon ->
+            addon.manifest.catalogs.filter { it.type == type && it.isBoardCatalog }.map { addon to it }
+        }
+    }
+    var sourceIndex by rememberSaveable(type) { mutableStateOf(0) }
+    var genre by rememberSaveable(type) { mutableStateOf<String?>(null) }
+    val source = sources.getOrNull(sourceIndex.coerceIn(0, (sources.size - 1).coerceAtLeast(0)))
+
+    val items by produceState<List<MetaPreview>?>(null, source?.first?.transportUrl, source?.second?.id, genre) {
+        value = null
+        if (source == null) return@produceState
+        val extra = genre?.let { mapOf("genre" to it) } ?: emptyMap()
+        value = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
+    }
+    val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(source?.second?.id, genre) { gridState.scrollToItem(0) }
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar(screen, onOpen = app.navigator::open)
+        if (sources.size > 1) {
+            LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                items(sources.size) { index ->
+                    val (addon, catalog) = sources[index]
+                    val label = (catalog.name ?: catalog.id.replaceFirstChar { it.uppercase() }) +
+                        if (addon.flags.official) "" else " · ${addon.manifest.name}"
+                    Chip(label, index == sourceIndex) { sourceIndex = index; genre = null }
+                }
+            }
+        }
+        val genres = source?.second?.genres.orEmpty()
+        if (genres.isNotEmpty()) {
+            LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                item { Chip("All", genre == null) { genre = null } }
+                items(genres) { g -> Chip(g, genre == g) { genre = g } }
+            }
+        }
+        when {
+            sources.isEmpty() -> CenterMessage("None of your add-ons have a $type catalog.")
+            items == null -> CenterMessage("Loading…")
+            items!!.isEmpty() -> CenterMessage("Nothing here.")
+            else -> PosterGrid(items!!, gridState, progress)
+        }
+    }
+}
+
+/** Everything you've added, plus what you've watched, newest first. */
+@Composable
+fun MyListScreen() {
+    val app = app()
+    val library by app.repository.library.collectAsState()
+    val session by app.repository.session.collectAsState()
+    val items = remember(library) {
+        library.filter { it.inLibrary }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
+    }
+    val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(Screen.MyList, onOpen = app.navigator::open)
+        when {
+            items.isNotEmpty() -> PosterGrid(items.map { it.toPreview() }, rememberLazyGridState(), progress)
+            session == null -> CenterMessage("Sign in under Settings to see your list from your Stremio account.")
+            else -> CenterMessage("Nothing here yet. Add titles with “Add to My List”.")
+        }
+    }
+}
+
+@Composable
+fun SearchScreen() {
+    val app = app()
+    val repo = app.repository
+    val addons by repo.addons.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf("") }
+
+    val results by produceState<List<Pair<String, List<MetaPreview>>>?>(null, submitted, addons) {
+        if (submitted.length < 2) { value = emptyList(); return@produceState }
+        value = null
+        val sources = addons.flatMap { addon ->
+            addon.manifest.catalogs.filter { it.supportsSearch && (it.type == "movie" || it.type == "series") }.map { addon to it }
+        }
+        val found = kotlinx.coroutines.coroutineScope {
+            sources.map { (addon, catalog) ->
+                async {
+                    val metas = runCatching { repo.catalogs.catalog(addon, catalog.type, catalog.id, mapOf("search" to submitted)) }.getOrDefault(emptyList())
+                    (if (catalog.type == "movie") "Movies" else "Series") to metas
+                }
+            }.map { it.await() }
+        }
+        value = found.groupBy({ it.first }, { it.second }).map { (title, lists) -> title to lists.flatten().distinctBy { it.id } }
+            .filter { it.second.isNotEmpty() }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar(Screen.Search, onOpen = app.navigator::open)
+        Row(Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp).fillMaxWidth()) {
+            SearchField(query, onChange = { query = it }, onSearch = { submitted = query.trim() })
+        }
+        val list = results
+        when {
+            submitted.length < 2 -> CenterMessage("Type a title and press Search.")
+            list == null -> CenterMessage("Searching…")
+            list.isEmpty() -> CenterMessage("No results for “$submitted”.")
+            else -> {
+                val all = list.flatMap { it.second }.distinctBy { it.id }
+                PosterGrid(all, rememberLazyGridState(), emptyMap())
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = Type.label.copy(color = Parc.Text),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(Parc.Accent),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }),
+        modifier = Modifier.fillMaxWidth(0.5f),
+        decorationBox = { inner ->
+            androidx.compose.foundation.layout.Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Parc.Surface, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                if (value.isEmpty()) Text("Search movies and series", style = Type.label, color = Parc.TextDim)
+                inner()
+            }
+        },
+    )
+}

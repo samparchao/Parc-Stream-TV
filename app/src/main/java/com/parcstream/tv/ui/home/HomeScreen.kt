@@ -1,0 +1,282 @@
+package com.parcstream.tv.ui.home
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.dp
+import com.parcstream.tv.data.Addon
+import com.parcstream.tv.data.LibraryItem
+import com.parcstream.tv.data.ManifestCatalog
+import com.parcstream.tv.data.MetaPreview
+import com.parcstream.tv.data.Video
+import com.parcstream.tv.ui.Screen
+import com.parcstream.tv.ui.app
+import com.parcstream.tv.ui.components.CardRow
+import com.parcstream.tv.ui.components.CenterMessage
+import com.parcstream.tv.ui.components.ContinueCard
+import com.parcstream.tv.ui.components.HeroBackdrop
+import com.parcstream.tv.ui.components.HeroText
+import com.parcstream.tv.ui.components.PivotBringIntoViewSpec
+import com.parcstream.tv.ui.components.PosterCard
+import com.parcstream.tv.ui.components.ScreenPadding
+import com.parcstream.tv.ui.components.TopBar
+import com.parcstream.tv.ui.components.episodeLabel
+import com.parcstream.tv.ui.components.qualityBadge
+import com.parcstream.tv.ui.components.Art
+import kotlinx.coroutines.delay
+
+sealed class HomeRow(val key: String) {
+    data object Continue : HomeRow("continue")
+    data class Because(val seed: LibraryItem) : HomeRow("because:${seed.id}")
+    data class Catalog(val addon: Addon, val catalog: ManifestCatalog) :
+        HomeRow("cat:${addon.transportUrl}:${catalog.type}:${catalog.id}")
+}
+
+/** What the hero shows: a title plus the tag line above it. */
+data class HeroState(val meta: MetaPreview, val tag: String?)
+
+fun typeLabel(type: String) = when (type) {
+    "movie" -> "Movie"
+    "series" -> "Series"
+    "channel" -> "Channel"
+    "tv" -> "TV"
+    else -> type.replaceFirstChar { it.uppercase() }
+}
+
+fun LibraryItem.toPreview() = MetaPreview(id = id, type = type, name = name, poster = poster)
+
+/** The episode a library item is on, as a Video the stream chooser understands. */
+fun LibraryItem.currentVideo(): Video? {
+    val videoId = state.videoId ?: return null
+    if (type != "series" || videoId == id) return null
+    val parts = videoId.removePrefix("$id:").split(":").mapNotNull { it.toIntOrNull() }
+    return Video(id = videoId, season = parts.getOrNull(0), episode = parts.getOrNull(1))
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+@Composable
+fun HomeScreen() {
+    val app = app()
+    val repo = app.repository
+    val addons by repo.addons.collectAsState()
+    val library by repo.library.collectAsState()
+    val settings by repo.prefs.settings.collectAsState()
+
+    val continueWatching = remember(library) {
+        library.filter { it.inContinueWatching }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }.take(20)
+    }
+    val seed = remember(library) {
+        library.filter { it.id.startsWith("tt") && (it.type == "movie" || it.type == "series") && it.state.lastWatched != null }
+            .maxByOrNull { it.state.lastWatched ?: "" }
+    }
+    val rows = remember(addons, continueWatching.isNotEmpty(), seed?.id) {
+        buildList {
+            if (continueWatching.isNotEmpty()) add(HomeRow.Continue)
+            if (seed != null) add(HomeRow.Because(seed))
+            addons.forEach { addon ->
+                addon.manifest.catalogs.filter { it.isBoardCatalog && (it.type == "movie" || it.type == "series") }
+                    .forEach { add(HomeRow.Catalog(addon, it)) }
+            }
+        }
+    }
+
+    // The hero follows focus, after a short pause so fast scrolling doesn't load every backdrop.
+    var heroTarget by remember { mutableStateOf<HeroState?>(null) }
+    var hero by remember { mutableStateOf<HeroState?>(null) }
+    LaunchedEffect(heroTarget) {
+        val target = heroTarget ?: return@LaunchedEffect
+        if (hero == null) hero = target else {
+            delay(220)
+            hero = target
+        }
+    }
+    // Library items have no description or rating: fill those in from the add-ons.
+    val heroMeta by produceState(hero?.meta, hero) {
+        value = hero?.meta
+        val current = hero ?: return@produceState
+        if (current.meta.description == null) {
+            repo.catalogs.meta(addons, current.meta.type, current.meta.id)?.let { full ->
+                value = full.toPreview().copy(poster = current.meta.poster ?: full.poster)
+            }
+        }
+    }
+
+    var focusedRow by rememberSaveable { mutableStateOf(0) }
+    var lastFocusKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val restoreRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { restoreRequester.requestFocus() }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        val shown = heroMeta
+        HeroBackdrop(shown?.let { Art.backdrop(it.id, it.background) }, height = 360.dp)
+        Column(Modifier.fillMaxSize()) {
+            TopBar(Screen.Home, onOpen = app.navigator::open)
+            if (shown != null) {
+                HeroText(
+                    meta = shown,
+                    tag = hero?.tag,
+                    qualityBadge = qualityBadge(settings.maxQuality),
+                    compact = focusedRow > 0,
+                    modifier = Modifier.padding(start = ScreenPadding, top = 8.dp, bottom = 18.dp),
+                )
+            }
+            if (rows.isEmpty()) {
+                CenterMessage("Loading your add-ons…")
+                return@Column
+            }
+            val listState = rememberLazyListState()
+            CompositionLocalProvider(LocalBringIntoViewSpec provides remember { PivotBringIntoViewSpec(0f) }) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 200.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(rows.size, key = { rows[it].key }) { index ->
+                        val row = rows[index]
+                        val onRowFocus = { focusedRow = index }
+                        fun focusKey(itemId: String) = "${row.key}|$itemId"
+                        fun Modifier.restorable(itemId: String, first: Boolean): Modifier {
+                            val key = focusKey(itemId)
+                            val wanted = lastFocusKey == key || (lastFocusKey == null && index == 0 && first)
+                            return (if (wanted) this.focusRequester(restoreRequester) else this)
+                                .onFocusChanged { if (it.isFocused) lastFocusKey = key }
+                        }
+                        when (row) {
+                            HomeRow.Continue -> CardRow(
+                                title = "Continue watching",
+                                items = continueWatching,
+                                key = { it.id },
+                                modifier = Modifier.padding(bottom = 16.dp),
+                            ) { item ->
+                                ContinueCard(
+                                    item = item,
+                                    onClick = { app.navigator.open(Screen.Streams(item.toPreview(), item.currentVideo())) },
+                                    modifier = Modifier.restorable(item.id, item == continueWatching.first()),
+                                    onFocus = {
+                                        onRowFocus()
+                                        heroTarget = HeroState(item.toPreview(), continueTag(item))
+                                    },
+                                )
+                            }
+                            is HomeRow.Because -> BecauseRow(row.seed, index, onRowFocus, { heroTarget = it }) { meta, first ->
+                                Modifier.restorable(meta.id, first)
+                            }
+                            is HomeRow.Catalog -> CatalogRow(row, onRowFocus, { heroTarget = it }) { meta, first ->
+                                Modifier.restorable(meta.id, first && index == 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun continueTag(item: LibraryItem): String {
+    val parts = mutableListOf(typeLabel(item.type))
+    episodeLabel(item.state.videoId, item.id)?.let { parts += it }
+    item.minutesLeft?.let { if (item.state.timeOffset > 1000) parts += "$it min left" }
+    return parts.joinToString(" · ")
+}
+
+@Composable
+private fun CatalogRow(
+    row: HomeRow.Catalog,
+    onRowFocus: () -> Unit,
+    onHero: (HeroState) -> Unit,
+    restorable: @Composable (MetaPreview, Boolean) -> Modifier,
+) {
+    val app = app()
+    val items by produceState<List<MetaPreview>?>(null, row.key) {
+        value = runCatching { app.repository.catalogs.catalog(row.addon, row.catalog.type, row.catalog.id) }.getOrDefault(emptyList())
+    }
+    val list = items ?: return
+    if (list.isEmpty()) return
+    val title = rowTitle(row)
+    val library by app.repository.library.collectAsState()
+    val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
+    CardRow(title = title, items = list.take(30), key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
+        PosterCard(
+            meta = meta,
+            onClick = { app.navigator.open(Screen.Details(meta)) },
+            modifier = restorable(meta, meta == list.first()),
+            progress = progress[meta.id] ?: 0f,
+            onFocus = {
+                onRowFocus()
+                onHero(HeroState(meta, listOfNotNull(typeLabel(meta.type), meta.genres?.firstOrNull()).joinToString(" · ")))
+            },
+        )
+    }
+}
+
+private fun rowTitle(row: HomeRow.Catalog): String {
+    val name = row.catalog.name?.takeIf { it.isNotBlank() } ?: row.catalog.id.replaceFirstChar { it.uppercase() }
+    val type = if (row.catalog.type == "movie") "Movies" else "Series"
+    val addon = row.addon.manifest.name.takeIf { !row.addon.flags.official && it.isNotBlank() && it != "Cinemeta" }
+    return listOfNotNull(name, type, addon).joinToString(" · ").let {
+        if (name.equals("Popular", true) && addon == null) "Popular $type" else it
+    }
+}
+
+/** Popular titles in the same genre as the last thing you watched, minus your library. */
+@Composable
+private fun BecauseRow(
+    seed: LibraryItem,
+    @Suppress("UNUSED_PARAMETER") index: Int,
+    onRowFocus: () -> Unit,
+    onHero: (HeroState) -> Unit,
+    restorable: @Composable (MetaPreview, Boolean) -> Modifier,
+) {
+    val app = app()
+    val repo = app.repository
+    val addons by repo.addons.collectAsState()
+    val items by produceState<List<MetaPreview>>(emptyList(), seed.id) {
+        val meta = repo.catalogs.meta(addons, seed.type, seed.id) ?: return@produceState
+        val genre = meta.genres?.firstOrNull() ?: return@produceState
+        val source = addons.firstOrNull { addon ->
+            addon.manifest.catalogs.any { it.type == seed.type && it.id == "top" && it.supportsGenre }
+        } ?: return@produceState
+        val known = repo.library.value.map { it.id }.toSet()
+        value = runCatching { repo.catalogs.catalog(source, seed.type, "top", mapOf("genre" to genre)) }
+            .getOrDefault(emptyList())
+            .filter { it.id != seed.id && it.id !in known }
+            .take(20)
+    }
+    if (items.isEmpty()) return
+    CardRow(title = "Because you watched ${seed.name}", items = items, key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
+        PosterCard(
+            meta = meta,
+            onClick = { app.navigator.open(Screen.Details(meta)) },
+            modifier = restorable(meta, false),
+            onFocus = {
+                onRowFocus()
+                onHero(HeroState(meta, listOfNotNull(typeLabel(meta.type), meta.genres?.firstOrNull()).joinToString(" · ")))
+            },
+        )
+    }
+}

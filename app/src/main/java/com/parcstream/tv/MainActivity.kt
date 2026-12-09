@@ -1,0 +1,53 @@
+package com.parcstream.tv
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import com.parcstream.tv.ui.AppModel
+import com.parcstream.tv.ui.LocalApp
+import com.parcstream.tv.ui.Navigator
+import com.parcstream.tv.ui.Screen
+import com.parcstream.tv.ui.theme.Parc
+import com.parcstream.tv.ui.theme.ParcTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val parc = application as ParcApp
+        val signedIn = parc.repository.session.value != null || parc.repository.prefs.guestAddonUrls.isNotEmpty()
+        val navigator = Navigator(if (signedIn) Screen.Home else Screen.Login)
+        val model = AppModel(this, parc.repository, navigator, parc.updater)
+        setContent { ParcTheme { CompositionLocalProvider(LocalApp provides model) { ParcRoot() } } }
+        parc.repository.refreshInBackground()
+        parc.updater.checkOnStartup()
+    }
+}
+
+@Composable
+private fun ParcRoot() {
+    val nav = com.parcstream.tv.ui.app().navigator
+    BackHandler(enabled = nav.stack.size > 1) { nav.back() }
+    Box(Modifier.fillMaxSize().background(Parc.Background)) {
+        when (val screen = nav.current) {
+            Screen.Home -> com.parcstream.tv.ui.home.HomeScreen()
+            Screen.Movies -> com.parcstream.tv.ui.browse.BrowseScreen(Screen.Movies, "movie")
+            Screen.Series -> com.parcstream.tv.ui.browse.BrowseScreen(Screen.Series, "series")
+            Screen.MyList -> com.parcstream.tv.ui.browse.MyListScreen()
+            Screen.Search -> com.parcstream.tv.ui.browse.SearchScreen()
+            Screen.Settings -> com.parcstream.tv.ui.settings.SettingsScreen()
+            Screen.Login -> com.parcstream.tv.ui.login.LoginScreen(onDone = { nav.open(Screen.Home) })
+            is Screen.Details -> com.parcstream.tv.ui.details.DetailsScreen(screen)
+            is Screen.Streams -> com.parcstream.tv.ui.streams.StreamsScreen(screen)
+            is Screen.Player -> com.parcstream.tv.ui.player.PlayerScreen(screen)
+        }
+    }
+}

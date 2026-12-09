@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fire TV / Android TV home screen banner (16:9). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#0B0B0D" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#FFB547" android:pathData="M68,50h44a18,18 0,0 1,18 18v44a18,18 0,0 1,-18 18h-44a18,18 0,0 1,-18 -18v-44a18,18 0,0 1,18 -18z" />
+    <path android:fillColor="#0B0B0D" android:pathData="M79,70L111,90L79,110Z" />
+    <!-- "PARC" set in blocks so the banner needs no font -->
+    <path android:fillColor="#F4F1EC" android:pathData="M150,70h8v40h-8zM158,70h14v8h-14zM166,78h8v12h-8zM158,90h14v8h-14z" />
+    <path android:fillColor="#F4F1EC" android:pathData="M180,78h8v32h-8zM204,78h8v32h-8zM186,70h20v8h-20zM188,92h16v8h-16z" />
+    <path android:fillColor="#F4F1EC" android:pathData="M220,70h8v40h-8zM228,70h14v8h-14zM236,78h8v12h-8zM228,90h10v8h-10zM236,98h8v12h-8z" />
+    <path android:fillColor="#F4F1EC" android:pathData="M252,70h24v8h-24zM252,78h8v24h-8zM252,102h24v8h-24z" />
+</vector>

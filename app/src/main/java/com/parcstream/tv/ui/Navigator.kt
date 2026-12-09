@@ -1,0 +1,74 @@
+package com.parcstream.tv.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.parcstream.tv.data.MetaPreview
+import com.parcstream.tv.data.Stream
+import com.parcstream.tv.data.Video
+
+sealed class Screen(val key: String) {
+    data object Home : Screen("home")
+    data object Movies : Screen("movies")
+    data object Series : Screen("series")
+    data object MyList : Screen("mylist")
+    data object Search : Screen("search")
+    data object Settings : Screen("settings")
+    data object Login : Screen("login")
+    data class Details(val meta: MetaPreview) : Screen("details:${meta.id}")
+
+    /** Choosing a stream for a movie (video id = meta id) or an episode. */
+    data class Streams(val meta: MetaPreview, val video: Video?, val autoPlay: Boolean = true) :
+        Screen("streams:${meta.id}:${video?.id ?: meta.id}")
+
+    /** [streams] is the ranked list, best first, used for backups if one fails. */
+    data class Player(
+        val meta: MetaPreview,
+        val video: Video?,
+        val stream: Stream,
+        val streams: List<Stream>,
+        val startMs: Long?,
+    ) : Screen("player:${meta.id}:${video?.id}")
+
+    val isTab: Boolean get() = this is Home || this is Movies || this is Series || this is MyList || this is Search || this is Settings
+}
+
+/** A simple back stack. Tabs replace the stack; everything else is pushed on top. */
+class Navigator(start: Screen) {
+    val stack = mutableStateListOf(start)
+    val current: Screen get() = stack.last()
+
+    /** The tab under whatever is open, for the top bar's underline. */
+    var tab by mutableStateOf(if (start.isTab) start else Screen.Home)
+        private set
+
+    fun open(screen: Screen) {
+        if (screen.isTab) {
+            stack.clear()
+            stack.add(screen)
+            tab = screen
+        } else {
+            stack.add(screen)
+        }
+    }
+
+    /** Replaces the top screen, e.g. the stream chooser with the player. */
+    fun replace(screen: Screen) {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+        else stack.clear()
+        stack.add(screen)
+    }
+
+    fun back(): Boolean {
+        if (stack.size > 1) {
+            stack.removeAt(stack.lastIndex)
+            return true
+        }
+        if (current != Screen.Home && current != Screen.Login) {
+            open(Screen.Home)
+            return true
+        }
+        return false
+    }
+}

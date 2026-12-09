@@ -1,0 +1,397 @@
+package com.parcstream.tv.player
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.parcstream.tv.data.Http
+import com.parcstream.tv.data.Settings
+import com.parcstream.tv.data.Stream
+import com.parcstream.tv.data.Subtitle
+import java.util.Locale
+
+data class TrackOption(val id: String, val label: String, val language: String?, val selected: Boolean)
+
+data class MediaInfo(
+    val width: Int?,
+    val height: Int?,
+    val frameRate: Float?,
+    val refreshRate: Float?,
+    val hdr: String?,
+    val hdrSupported: Boolean,
+    val audio: String?,
+    val channels: Int?,
+    val passthrough: Boolean,
+)
+
+/** "eng", "en", "en-US" all become "eng", so languages from add-ons and files compare equal. */
+fun iso3(language: String?): String? {
+    if (language.isNullOrBlank() || language == "und") return null
+    return runCatching { Locale(language.substringBefore('-')).isO3Language }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
+/**
+ * One playback session. ExoPlayer draws straight onto a SurfaceView (hardware
+ * decoding, no Compose in the video path) and everything the screen shows is
+ * read from the small observable state below, so the UI never slows playback.
+ */
+@OptIn(UnstableApi::class)
+class PlayerController(
+    private val activity: Activity,
+    private val settings: Settings,
+    private val streams: List<Stream>,
+    initial: Stream,
+    private val startMs: Long?,
+    private val onBackup: () -> Unit,
+    private val onFatal: (String) -> Unit,
+    private val onEnded: () -> Unit,
+) : Player.Listener {
+
+    private val handler = Handler(Looper.getMainLooper())
+    val exo: ExoPlayer
+
+    var buffering by mutableStateOf(true)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var durationMs by mutableLongStateOf(0L)
+        private set
+    var audioTracks by mutableStateOf<List<TrackOption>>(emptyList())
+        private set
+    var textTracks by mutableStateOf<List<TrackOption>>(emptyList())
+        private set
+    var mediaInfo by mutableStateOf<MediaInfo?>(null)
+        private set
+    var speed by mutableStateOf(1f)
+        private set
+
+    private var current: Stream = initial
+    private var switches = 0
+    private val tried = mutableSetOf<String>().also { s -> initial.url?.let { s += it } }
+    private var stallStartedAt = 0L
+    private val stallTimes = ArrayDeque<Long>()
+    private var startedAt = System.currentTimeMillis()
+    private var firstFrame = false
+    private var matchedFrameRate = 0f
+    private var externalSubtitles: List<Subtitle> = emptyList()
+    private var chosenExternal: Subtitle? = null
+
+    val currentStream: Stream get() = current
+    val position: Long get() = exo.currentPosition
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            checkHealth()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    init {
+        val renderers = object : DefaultRenderersFactory(activity) {
+            // With passthrough off, Dolby/DTS is decoded to PCM on the Fire TV instead of
+            // being sent as a bitstream to the receiver.
+            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
+                if (settings.audioPassthrough) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+                @Suppress("DEPRECATION")
+                return DefaultAudioSink.Builder()
+                    .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }.setEnableDecoderFallback(true)
+
+        // A deeper buffer rides out slow patches on weak Wi-Fi, capped in bytes so a
+        // high-bitrate file can't exhaust a Fire TV Stick's memory.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(30_000, 120_000, 2_000, 4_000)
+            .setTargetBufferBytes(120 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
+        val dataSource = OkHttpDataSource.Factory(Http.client).setUserAgent("ParcStream/1.0")
+        exo = ExoPlayer.Builder(activity, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setLoadControl(loadControl)
+            .build()
+            .also { it.addListener(this) }
+        // Subtitles start off; the matching language is switched on once tracks are known.
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        load(initial, startMs ?: 0L)
+        handler.postDelayed(watchdog, 1000)
+    }
+
+    private fun load(stream: Stream, positionMs: Long, subtitle: Subtitle? = null) {
+        current = stream
+        startedAt = System.currentTimeMillis()
+        firstFrame = false
+        stallStartedAt = 0L
+        val builder = MediaItem.Builder().setUri(Uri.parse(stream.url.orEmpty()))
+        val config = subtitle?.let {
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(it.url))
+                .setMimeType(if (it.url.substringBefore('?').endsWith(".vtt", true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+                .setLanguage(it.lang)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+        }
+        if (config != null) builder.setSubtitleConfigurations(listOf(config))
+        exo.setMediaItem(builder.build(), positionMs.coerceAtLeast(0))
+        exo.playWhenReady = true
+        exo.prepare()
+    }
+
+    // --- Backup streams ---------------------------------------------------------------
+
+    /** Moves to the next-best stream at the same position. Returns false when there is none left. */
+    private fun switchToBackup(): Boolean {
+        if (switches >= 3) return false
+        val next = streams.firstOrNull { it.playable && it.url !in tried } ?: return false
+        switches++
+        tried += next.url.orEmpty()
+        stallTimes.clear()
+        val at = exo.currentPosition
+        load(next, at, chosenExternal)
+        onBackup()
+        return true
+    }
+
+    /**
+     * A stream that never starts, buffers for a long stretch, or keeps stalling is swapped
+     * for the next one: 45 s to start, 20 s in one stall, or 3 stalls within 2 minutes.
+     */
+    private fun checkHealth() {
+        val now = System.currentTimeMillis()
+        if (!firstFrame && now - startedAt > 45_000) {
+            if (!switchToBackup()) startedAt = now
+            return
+        }
+        if (stallStartedAt != 0L && now - stallStartedAt > 20_000) {
+            if (!switchToBackup()) stallStartedAt = now
+        }
+    }
+
+    // --- Player.Listener -------------------------------------------------------------
+
+    override fun onPlaybackStateChanged(state: Int) {
+        val isBuffering = state == Player.STATE_BUFFERING
+        buffering = isBuffering
+        if (state == Player.STATE_READY) {
+            firstFrame = true
+            stallStartedAt = 0L
+            durationMs = exo.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+        }
+        if (isBuffering && firstFrame && exo.playWhenReady) {
+            if (stallStartedAt == 0L) {
+                stallStartedAt = System.currentTimeMillis()
+                val now = stallStartedAt
+                stallTimes.addLast(now)
+                while (stallTimes.isNotEmpty() && now - stallTimes.first() > 120_000) stallTimes.removeFirst()
+                if (stallTimes.size >= 3) switchToBackup()
+            }
+        } else if (!isBuffering) {
+            stallStartedAt = 0L
+        }
+        if (state == Player.STATE_ENDED) onEnded()
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        playing = isPlaying
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        if (!switchToBackup()) {
+            onFatal(
+                when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "This TV can't play this file. Try another stream."
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "The connection dropped. Check your Wi-Fi and try again."
+                    else -> "This stream stopped working and no backups were left."
+                },
+            )
+        }
+    }
+
+    override fun onTracksChanged(tracks: Tracks) {
+        audioTracks = options(tracks, C.TRACK_TYPE_AUDIO)
+        textTracks = options(tracks, C.TRACK_TYPE_TEXT)
+        updateMediaInfo(tracks)
+        durationMs = exo.duration.takeIf { it != C.TIME_UNSET } ?: durationMs
+        trackListener?.invoke()
+    }
+
+    /** Called when the track lists change so the screen can apply remembered languages. */
+    var trackListener: (() -> Unit)? = null
+
+    private fun options(tracks: Tracks, type: Int): List<TrackOption> {
+        val list = mutableListOf<TrackOption>()
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            if (group.type != type) return@forEachIndexed
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val format = group.getTrackFormat(i)
+                val lang = iso3(format.language)
+                val name = lang?.let { Locale(it).getDisplayLanguage(Locale.ENGLISH) }?.takeIf { it.isNotBlank() }
+                val detail = if (type == C.TRACK_TYPE_AUDIO) describeAudio(format) else null
+                val label = listOfNotNull(name ?: format.label ?: "Track ${list.size + 1}", detail).joinToString(" · ")
+                list += TrackOption("$groupIndex:$i", label, lang, group.isTrackSelected(i))
+            }
+        }
+        return list
+    }
+
+    private fun describeAudio(format: Format): String? {
+        val codec = when (format.sampleMimeType) {
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3 -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos"
+            MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            else -> null
+        }
+        val layout = when (format.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null }
+        return listOfNotNull(codec, layout).joinToString(" ").ifEmpty { null }
+    }
+
+    private fun updateMediaInfo(tracks: Tracks) {
+        var video: Format? = null
+        var audio: Format? = null
+        tracks.groups.forEach { group ->
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                when (group.type) {
+                    C.TRACK_TYPE_VIDEO -> video = group.getTrackFormat(i)
+                    C.TRACK_TYPE_AUDIO -> audio = group.getTrackFormat(i)
+                }
+            }
+        }
+        val frameRate = video?.frameRate?.takeIf { it > 0f }
+        if (settings.matchFrameRate && frameRate != null && frameRate != matchedFrameRate) {
+            matchedFrameRate = frameRate
+            DeviceCapabilities.setMode(activity, DeviceCapabilities.modeFor(activity, frameRate))
+        }
+        val hdr = video?.let {
+            when {
+                it.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION -> "DV"
+                it.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR10"
+                it.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HLG"
+                else -> null
+            }
+        }
+        val displayHdr = DeviceCapabilities.hdrTypes(activity)
+        val audioName = when (audio?.sampleMimeType) {
+            MimeTypes.AUDIO_AC3 -> "AC3"
+            MimeTypes.AUDIO_E_AC3 -> "EAC3"
+            MimeTypes.AUDIO_E_AC3_JOC -> "Atmos"
+            MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+            null -> null
+            else -> audio?.sampleMimeType?.substringAfter('/')?.uppercase()
+        }
+        val passthroughFormats = DeviceCapabilities.passthroughFormats(activity)
+        mediaInfo = MediaInfo(
+            width = video?.width?.takeIf { it > 0 },
+            height = video?.height?.takeIf { it > 0 },
+            frameRate = frameRate,
+            refreshRate = activity.window.decorView.display?.refreshRate,
+            hdr = hdr,
+            hdrSupported = hdr == null || displayHdr.contains(hdr) || (hdr == "DV" && displayHdr.contains("HDR10")),
+            audio = audioName,
+            channels = audio?.channelCount?.takeIf { it > 0 },
+            passthrough = settings.audioPassthrough && audioName != null &&
+                passthroughFormats.any { audioName.startsWith(it) || (audioName == "Atmos" && it == "EAC3") },
+        )
+    }
+
+    // --- Controls ---------------------------------------------------------------------
+
+    fun togglePlay() { exo.playWhenReady = !exo.playWhenReady }
+
+    fun pause() { exo.playWhenReady = false }
+
+    fun resume() { exo.playWhenReady = true }
+
+    fun seekBy(deltaMs: Long) {
+        val target = exo.currentPosition + deltaMs
+        val max = if (exo.duration != C.TIME_UNSET) exo.duration - 1000 else Long.MAX_VALUE
+        exo.seekTo(target.coerceIn(0, max.coerceAtLeast(0)))
+    }
+
+    fun seekTo(ms: Long) = exo.seekTo(ms.coerceAtLeast(0))
+
+    fun changeSpeed(value: Float) {
+        speed = value
+        exo.playbackParameters = PlaybackParameters(value)
+    }
+
+    fun selectAudio(id: String) = selectTrack(C.TRACK_TYPE_AUDIO, id)
+
+    fun selectText(id: String?) {
+        chosenExternal = null
+        if (id == null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            textTracks = textTracks.map { it.copy(selected = false) }
+        } else {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+            selectTrack(C.TRACK_TYPE_TEXT, id)
+        }
+    }
+
+    private fun selectTrack(type: Int, id: String) {
+        val (groupIndex, trackIndex) = id.split(":").map { it.toIntOrNull() ?: return }.let { it[0] to it[1] }
+        val group = exo.currentTracks.groups.getOrNull(groupIndex)?.takeIf { it.type == type } ?: return
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
+    }
+
+    /** Subtitles from add-ons (OpenSubtitles etc.), shown in the menu next to the embedded ones. */
+    fun setExternalSubtitles(list: List<Subtitle>) {
+        externalSubtitles = list
+    }
+
+    val externalOptions: List<Subtitle> get() = externalSubtitles
+
+    /** Loads an add-on subtitle. ExoPlayer needs the file attached to the media, so this reloads at the same spot. */
+    fun useExternalSubtitle(subtitle: Subtitle) {
+        chosenExternal = subtitle
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
+        load(current, exo.currentPosition, subtitle)
+    }
+
+    fun release() {
+        handler.removeCallbacksAndMessages(null)
+        exo.removeListener(this)
+        exo.release()
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Back to the TV's normal refresh rate for the menus.
+        DeviceCapabilities.setMode(activity, 0)
+    }
+}
