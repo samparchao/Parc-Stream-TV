@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -133,9 +134,11 @@ fun ContinueCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     badge: String? = null,
+    dim: Boolean = false,
     onFocus: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (dim) 0.55f else 1f, tween(220), label = "dim")
     val width by animateDpAsState(if (focused) 240.dp else 158.dp, tween(260), label = "width")
     val episode = episodeLabel(item.state.videoId, item.id)
     val started = item.state.timeOffset > 1000
@@ -143,6 +146,7 @@ fun ContinueCard(
         onClick = onClick,
         modifier = modifier
             .size(width, 105.dp)
+            .graphicsLayer { this.alpha = alpha }
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocus?.invoke()
@@ -163,13 +167,15 @@ fun ContinueCard(
         if (badge != null) Badge(badge, Modifier.align(Alignment.TopStart).padding(7.dp), accent = true)
         Column(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 11.dp)) {
             Text(item.name, style = Type.bodyStrong, color = Parc.Text, maxLines = if (focused) 1 else 2, overflow = TextOverflow.Ellipsis)
-            if (focused) {
-                val sub = listOfNotNull(
-                    episode,
-                    if (started) item.minutesLeft?.let { "$it min left" } else if (episode != null) "Next up" else null,
-                ).joinToString(" · ")
-                if (sub.isNotEmpty()) Text(sub, style = Type.small, color = Parc.Accent)
-            }
+            val sub = listOfNotNull(
+                episode,
+                if (started) item.minutesLeft?.let { "$it min left" } else if (episode != null) "Next up" else null,
+            ).joinToString(" · ")
+            androidx.compose.animation.AnimatedVisibility(
+                visible = focused && sub.isNotEmpty(),
+                enter = androidx.compose.animation.fadeIn(tween(220, 80)) + androidx.compose.animation.slideInVertically(tween(260, 80)) { it },
+                exit = androidx.compose.animation.fadeOut(tween(100)),
+            ) { Text(sub, style = Type.small, color = Parc.Accent) }
         }
         if (started) ProgressStrip(item.progress, Modifier.align(Alignment.BottomCenter))
     }

@@ -27,6 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -156,7 +159,13 @@ fun StreamsScreen(screen: Screen.Streams) {
         )
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF20F0F11), Color(0xE60F0F11), Color(0x990F0F11), Color(0x330F0F11)))))
 
-        Column(Modifier.fillMaxHeight().width(470.dp).padding(start = ScreenPadding, top = 28.dp, bottom = 20.dp)) {
+        val rise = remember { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(Unit) { rise.animateTo(1f, androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+        Column(
+            Modifier.fillMaxHeight().width(470.dp)
+                .graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 36.dp.toPx() }
+                .padding(start = ScreenPadding, top = 28.dp, bottom = 20.dp),
+        ) {
             Header(screen, meta)
             Spacer(Modifier.height(14.dp))
             when {
@@ -164,7 +173,7 @@ fun StreamsScreen(screen: Screen.Streams) {
                 best == null -> NoStreams(vm, ranked, settings.maxQuality, settings.cachedOnly)
                 vm.showAll -> AllStreams(allChoices, ::play)
                 else -> {
-                    BestCard(best, counting, remaining, vm.optionFocused, bestRequester, onPlay = { play(best.stream) })
+                    BestCard(best, counting, remaining, settings.countdownSeconds, vm.optionFocused, bestRequester, onPlay = { play(best.stream) })
                     Spacer(Modifier.height(12.dp))
                     Text("Other good options", style = Type.rowTitle, color = Parc.Text, modifier = Modifier.padding(bottom = 6.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -217,6 +226,7 @@ private fun BestCard(
     best: StreamRanking.Choice,
     counting: Boolean,
     remaining: Int,
+    totalSeconds: Int,
     dimmed: Boolean,
     requester: FocusRequester,
     onPlay: () -> Unit,
@@ -248,8 +258,20 @@ private fun BestCard(
                 Modifier.background(Parc.OnFocus, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.height(18.dp))
-                Spacer(Modifier.width(6.dp))
+                // The ring fills over the countdown, then playback starts.
+                val ring = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(counting) {
+                    if (counting) ring.animateTo(1f, androidx.compose.animation.core.tween(totalSeconds.coerceAtLeast(1) * 1000, easing = androidx.compose.animation.core.LinearEasing))
+                    else ring.snapTo(0f)
+                }
+                Box(Modifier.size(24.dp).drawBehind {
+                    val w = 2.5.dp.toPx()
+                    drawArc(Color(0x55FFFFFF), 0f, 360f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                    drawArc(Parc.Accent, -90f, 360f * ring.value, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+                Spacer(Modifier.width(8.dp))
                 Text("Watch now", style = Type.button, color = Color.White)
             }
         }
@@ -269,7 +291,7 @@ private fun OptionRow(option: StreamRanking.Choice, onFocus: (Boolean) -> Unit, 
             focusedContainerColor = Color.White,
             focusedContentColor = Parc.OnFocus,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -167,21 +167,26 @@ fun HomeScreen() {
                                 .onFocusChanged { if (it.isFocused) lastFocusKey = key }
                         }
                         when (row) {
-                            HomeRow.Continue -> CardRow(
+                            HomeRow.Continue -> {
+                              var cwFocus by remember { mutableStateOf<String?>(null) }
+                              CardRow(
                                 title = "Continue watching",
                                 items = continueWatching,
                                 key = { it.id },
-                                modifier = Modifier.padding(bottom = 16.dp),
-                            ) { item ->
+                                modifier = Modifier.onFocusChanged { if (!it.hasFocus) cwFocus = null }.padding(bottom = 16.dp),
+                              ) { item ->
                                 ContinueCard(
                                     item = item,
+                                    dim = cwFocus != null && cwFocus != item.id,
                                     onClick = { app.navigator.open(Screen.Streams(item.toPreview(), item.currentVideo())) },
                                     modifier = Modifier.restorable(item.id, item == continueWatching.first()),
                                     onFocus = {
                                         onRowFocus()
+                                        cwFocus = item.id
                                         heroTarget = HeroState(item.toPreview(), continueTag(item))
                                     },
                                 )
+                              }
                             }
                             is HomeRow.Because -> BecauseRow(row.seed, index, onRowFocus, { heroTarget = it }) { meta, first ->
                                 Modifier.restorable(meta.id, first)

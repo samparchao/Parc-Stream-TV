@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -36,8 +37,23 @@ class MainActivity : ComponentActivity() {
 private fun ParcRoot() {
     val nav = com.parcstream.tv.ui.app().navigator
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
-    Box(Modifier.fillMaxSize().background(Parc.Background)) {
-        when (val screen = nav.current) {
+    androidx.compose.animation.AnimatedContent(
+        targetState = nav.current,
+        contentKey = { it.key },
+        transitionSpec = {
+            if (targetState is Screen.Player || initialState is Screen.Player) {
+                androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+            } else {
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, 60)) +
+                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(240, 60), initialScale = 0.98f)) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+            }
+        },
+        modifier = Modifier.fillMaxSize().background(Parc.Background),
+        label = "screens",
+    ) { screen ->
+      Box(Modifier.fillMaxSize().background(Parc.Background)) {
+        when (screen) {
             Screen.Home -> com.parcstream.tv.ui.home.HomeScreen()
             Screen.Movies -> com.parcstream.tv.ui.browse.BrowseScreen(Screen.Movies, "movie")
             Screen.Series -> com.parcstream.tv.ui.browse.BrowseScreen(Screen.Series, "series")
@@ -49,5 +65,6 @@ private fun ParcRoot() {
             is Screen.Streams -> com.parcstream.tv.ui.streams.StreamsScreen(screen)
             is Screen.Player -> com.parcstream.tv.ui.player.PlayerScreen(screen)
         }
+      }
     }
 }

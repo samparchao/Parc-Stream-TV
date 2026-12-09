@@ -1,7 +1,17 @@
 package com.parcstream.tv.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -21,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -46,12 +57,24 @@ fun HeroBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp = 
         Box(Modifier.padding(start = left).fillMaxSize()) {
             Crossfade(targetState = imageUrl, animationSpec = tween(450), label = "backdrop") { url ->
                 if (url != null) {
+                    // A slow drift (a few percent over 24 s) on the GPU layer, like the mockup.
+                    val drift by rememberInfiniteTransition(label = "drift").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Reverse),
+                        label = "driftValue",
+                    )
                     AsyncImage(
                         model = url,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val s = 1.02f + 0.06f * drift
+                            scaleX = s
+                            scaleY = s
+                            translationX = -size.width * 0.012f * drift
+                        },
                     )
                 }
             }
@@ -82,7 +105,18 @@ fun HeroText(
     compact: Boolean = false,
     buttons: (@Composable () -> Unit)? = null,
 ) {
-    Column(modifier.widthIn(max = 430.dp)) {
+    // The text fades and slides up whenever the focused title changes.
+    AnimatedContent(
+        targetState = meta,
+        contentKey = { it.id },
+        transitionSpec = {
+            (fadeIn(tween(320, delayMillis = 90)) + slideInVertically(tween(320, delayMillis = 90)) { it / 8 }) togetherWith
+                fadeOut(tween(110)) using SizeTransform(clip = false) { _, _ -> androidx.compose.animation.core.snap() }
+        },
+        modifier = modifier,
+        label = "heroText",
+    ) { meta ->
+    Column(Modifier.widthIn(max = 430.dp)) {
         if (tag != null) {
             Text(tag.uppercase(), style = Type.tag, color = Parc.Accent, modifier = Modifier.padding(bottom = 6.dp))
         }
@@ -109,6 +143,7 @@ fun HeroText(
                 }
             }
         }
+    }
     }
 }
 
