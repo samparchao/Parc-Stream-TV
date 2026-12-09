@@ -35,18 +35,22 @@ object Http {
         continuation.invokeOnCancellation { runCatching { cancel() } }
     }
 
+    /** Reading the body blocks, so it must never happen on the main thread. */
+    private suspend fun readBody(response: Response): String =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { response.body?.string() ?: "" }
+
     suspend fun getText(url: String, client: OkHttpClient = this.client): String {
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) throw HttpException(response.code, "HTTP ${response.code} for $url")
-            return response.body?.string() ?: ""
+            return readBody(response)
         }
     }
 
     suspend fun postJson(url: String, body: String, client: OkHttpClient = this.client): String {
         val request = Request.Builder().url(url).post(body.toRequestBody(JSON_TYPE)).build()
         client.newCall(request).await().use { response ->
-            val text = response.body?.string() ?: ""
+            val text = readBody(response)
             if (!response.isSuccessful && text.isBlank()) throw HttpException(response.code, "HTTP ${response.code} for $url")
             return text
         }
