@@ -353,12 +353,26 @@ fun PlayerScreen(screen: Screen.Player) {
             },
         )
 
-        if (!controller.started && message == null) {
+        // The logo fills up while the stream loads. At 100% the picture starts.
+        val fill = remember(controller) { androidx.compose.animation.core.Animatable(0f) }
+        var loaderDone by remember(controller) { mutableStateOf(false) }
+        LaunchedEffect(controller) {
+            while (!controller.started) {
+                // Creeps towards 90%, slowing down, so it always looks like it's getting somewhere.
+                fill.animateTo(fill.value + (0.9f - fill.value) * 0.12f, androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.LinearEasing))
+            }
+            controller.exo.pause()
+            fill.animateTo(1f, androidx.compose.animation.core.tween(500, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            loaderDone = true
+            if (message == null) controller.exo.play()
+        }
+        if (!loaderDone && message == null) {
             // Before the first picture: the show's logo filling up with colour, as in Stremio.
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 LogoLoader(
                     logoUrl = com.parcstream.tv.ui.components.Art.logo(screen.meta.id, meta?.logo ?: screen.meta.logo),
                     title = screen.meta.name,
+                    progress = { fill.value },
                 )
             }
         } else if (controller.buffering && message == null) {

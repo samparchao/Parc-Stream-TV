@@ -1,15 +1,8 @@
 package com.parcstream.tv.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -25,20 +18,15 @@ import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 
 /**
- * The show's logo while a stream loads: a dim, colourless copy that fills up with colour from the
- * bottom, over and over. With no logo artwork the title is filled the same way.
+ * The show's logo while a stream loads: a dim, colourless copy that fills with colour from the
+ * bottom like a progress bar. [progress] runs 0..1; at 1 the logo is fully lit. With no logo
+ * artwork the title is filled the same way.
  */
 @Composable
-fun LogoLoader(logoUrl: String?, title: String, modifier: Modifier = Modifier, width: Dp = 380.dp, height: Dp = 150.dp) {
-    val fill by rememberInfiniteTransition(label = "logoFill").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "fill",
-    )
-    // Only the draw phase reads `fill`, so the animation never recomposes anything.
+fun LogoLoader(logoUrl: String?, title: String, progress: () -> Float, modifier: Modifier = Modifier, width: Dp = 380.dp, height: Dp = 150.dp) {
+    // Only the draw phase reads the progress, so filling never recomposes anything.
     val wipe = Modifier.drawWithContent {
-        clipRect(top = size.height * (1f - fill)) { this@drawWithContent.drawContent() }
+        clipRect(top = size.height * (1f - progress().coerceIn(0f, 1f))) { this@drawWithContent.drawContent() }
     }
     val grey = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     Box(modifier.size(width, height), contentAlignment = Alignment.Center) {
