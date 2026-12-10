@@ -293,7 +293,7 @@ fun SettingsScreen() {
                 SettingRow(
                     "Trailer behind the hero",
                     onClick = { change { it.copy(trailerPreview = !it.trailerPreview) } },
-                    description = "After a few seconds on a title at the top of Home, its trailer plays silently. Turn off for the smoothest scrolling on older sticks.",
+                    description = "After a few seconds on a title at the top of Home, its trailer plays silently. Turn off for the smoothest scrolling on older sticks. Last try: ${com.parcstream.tv.ui.components.TrailerStatus.last}",
                     checked = settings.trailerPreview,
                 )
             }

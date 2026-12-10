@@ -46,6 +46,7 @@ import com.parcstream.tv.ui.components.episodeLabel
 import com.parcstream.tv.ui.components.qualityBadge
 import com.parcstream.tv.ui.components.Art
 import com.parcstream.tv.ui.components.TrailerPreview
+import com.parcstream.tv.ui.components.TrailerStatus
 import androidx.compose.ui.graphics.graphicsLayer
 import com.parcstream.tv.domain.UpNext
 import kotlinx.coroutines.async
@@ -162,26 +163,37 @@ fun HomeScreen() {
     Box(Modifier.fillMaxSize()) {
         val shown = heroMeta
         // After a few seconds on a title, its trailer plays silently behind the hero.
-        var trailer by remember { mutableStateOf<String?>(null) }
+        var trailers by remember { mutableStateOf<List<String>>(emptyList()) }
+        var trailerTry by remember { mutableStateOf(0) }
         var trailerShown by remember { mutableStateOf(false) }
         LaunchedEffect(shown?.id, settings.trailerPreview) {
-            trailer = null
+            trailers = emptyList()
+            trailerTry = 0
             trailerShown = false
             val current = shown ?: return@LaunchedEffect
             if (!settings.trailerPreview) return@LaunchedEffect
             delay(4000)
             // Catalog entries carry no trailer, so ask for the full details (cached).
-            trailer = current.trailerStreams?.firstNotNullOfOrNull { it.ytId }
-                ?: repo.catalogs.meta(addons, current.type, current.id)?.trailerStreams?.firstNotNullOfOrNull { it.ytId }
+            var ids = current.trailerStreams?.mapNotNull { it.ytId }.orEmpty()
+            if (ids.isEmpty()) ids = repo.catalogs.meta(addons, current.type, current.id)?.trailerStreams?.mapNotNull { it.ytId }.orEmpty()
+            if (ids.isEmpty()) TrailerStatus.last = "${current.name}: no trailer in the add-on data"
+            trailers = ids.distinct().take(3)
         }
+        val trailer = trailers.getOrNull(trailerTry)
         val trailerAlpha by androidx.compose.animation.core.animateFloatAsState(if (trailerShown) 1f else 0f, androidx.compose.animation.core.tween(700), label = "trailer")
         HeroBackdrop(shown?.let { Art.backdrop(it.id, it.background) }, height = 360.dp, overlay = {
             trailer?.let { id ->
                 androidx.compose.runtime.key(id) {
                     TrailerPreview(
                         ytId = id,
-                        onPlaying = { trailerShown = true },
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = trailerAlpha },
+                        onPlaying = { trailerShown = true; TrailerStatus.last = "${shown?.name}: playing" },
+                        onFailed = { why ->
+                            TrailerStatus.last = "${shown?.name}: $why"
+                            trailerShown = false
+                            trailerTry++
+                        },
+                        alpha = trailerAlpha,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
