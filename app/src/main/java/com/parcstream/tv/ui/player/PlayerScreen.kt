@@ -65,6 +65,7 @@ import com.parcstream.tv.ui.app
 import com.parcstream.tv.ui.components.Badge
 import com.parcstream.tv.ui.components.CenterMessage
 import com.parcstream.tv.ui.components.LoadingDots
+import com.parcstream.tv.ui.components.LogoLoader
 import com.parcstream.tv.ui.components.ParcButton
 import com.parcstream.tv.ui.components.ProgressStrip
 import com.parcstream.tv.ui.theme.Parc
@@ -342,7 +343,15 @@ fun PlayerScreen(screen: Screen.Player) {
             },
         )
 
-        if (controller.buffering && message == null) {
+        if (!controller.started && message == null) {
+            // Before the first picture: the show's logo filling up with colour, as in Stremio.
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                LogoLoader(
+                    logoUrl = com.parcstream.tv.ui.components.Art.logo(screen.meta.id, meta?.logo ?: screen.meta.logo),
+                    title = screen.meta.name,
+                )
+            }
+        } else if (controller.buffering && message == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingDots() }
         }
 

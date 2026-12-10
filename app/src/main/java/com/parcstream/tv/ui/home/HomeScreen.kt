@@ -160,19 +160,17 @@ fun HomeScreen() {
     Box(Modifier.fillMaxSize()) {
         val shown = heroMeta
         // After a few seconds on a title, its trailer plays silently behind the hero.
-        val ytId = shown?.trailerStreams?.firstNotNullOfOrNull { it.ytId }
         var trailer by remember { mutableStateOf<String?>(null) }
         var trailerShown by remember { mutableStateOf(false) }
-        var trailerLoaded by remember { mutableStateOf(false) }
-        LaunchedEffect(trailerLoaded) { if (trailerLoaded) { delay(1800); trailerShown = true } }
-        LaunchedEffect(ytId, focusedRow, settings.trailerPreview) {
+        LaunchedEffect(shown?.id, settings.trailerPreview) {
             trailer = null
             trailerShown = false
-            trailerLoaded = false
-            if (ytId != null && settings.trailerPreview && focusedRow == 0) {
-                delay(4000)
-                trailer = ytId
-            }
+            val current = shown ?: return@LaunchedEffect
+            if (!settings.trailerPreview) return@LaunchedEffect
+            delay(4000)
+            // Catalog entries carry no trailer, so ask for the full details (cached).
+            trailer = current.trailerStreams?.firstNotNullOfOrNull { it.ytId }
+                ?: repo.catalogs.meta(addons, current.type, current.id)?.trailerStreams?.firstNotNullOfOrNull { it.ytId }
         }
         val trailerAlpha by androidx.compose.animation.core.animateFloatAsState(if (trailerShown) 1f else 0f, androidx.compose.animation.core.tween(700), label = "trailer")
         HeroBackdrop(shown?.let { Art.backdrop(it.id, it.background) }, height = 360.dp, overlay = {
@@ -180,7 +178,7 @@ fun HomeScreen() {
                 androidx.compose.runtime.key(id) {
                     TrailerPreview(
                         ytId = id,
-                        onLoaded = { trailerLoaded = true },
+                        onPlaying = { trailerShown = true },
                         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = trailerAlpha },
                     )
                 }
@@ -202,7 +200,9 @@ fun HomeScreen() {
                 return@Column
             }
             val listState = rememberLazyListState()
-            CompositionLocalProvider(LocalBringIntoViewSpec provides remember { PivotBringIntoViewSpec(0f) }) {
+            // Keep the row's title and the top of the posters in view when scrolling down.
+            val rowPivot = with(androidx.compose.ui.platform.LocalDensity.current) { 58.dp.toPx() }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides remember(rowPivot) { PivotBringIntoViewSpec(rowPivot) }) {
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(bottom = 200.dp),

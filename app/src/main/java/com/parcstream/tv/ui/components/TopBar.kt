@@ -54,19 +54,14 @@ fun TopBar(current: Screen, onOpen: (Screen) -> Unit, modifier: Modifier = Modif
     }
 }
 
+/** The Parc Stream wordmark. */
 @Composable
-fun Logo() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(Parc.Accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.PlayArrow, null, tint = Parc.OnAccent, modifier = Modifier.size(16.dp))
-        }
-        Spacer(Modifier.width(7.dp))
-        Text("Parc", style = Type.label, color = Parc.Text)
-        Text(" Stream", style = Type.label, color = Parc.Accent)
-    }
+fun Logo(height: androidx.compose.ui.unit.Dp = 26.dp) {
+    androidx.compose.foundation.Image(
+        painter = androidx.compose.ui.res.painterResource(com.parcstream.tv.R.drawable.logo_wordmark),
+        contentDescription = "Parc Stream",
+        modifier = Modifier.height(height),
+    )
 }
 
 @Composable

@@ -1,6 +1,17 @@
 package com.parcstream.tv.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,9 +59,31 @@ private fun speedLabel(mbps: Double?, measured: Double?) = when (mbps) {
 
 private fun <T> List<T>.next(current: T): T = this[(indexOf(current) + 1).mod(size)]
 
+private enum class Category(val label: String) {
+    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Addons("Add-ons"), About("About and updates")
+}
+
+/** One entry in the left-hand list. Focusing it shows its settings on the right. */
 @Composable
-private fun Section(title: String) {
-    Text(title.uppercase(), style = Type.tag, color = Parc.TextMuted, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
+private fun RailItem(label: String, selected: Boolean, onFocus: () -> Unit, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Parc.Surface else Color.Transparent,
+            contentColor = if (selected) Parc.Text else Parc.TextMuted,
+            focusedContainerColor = Parc.Focus,
+            focusedContentColor = Parc.OnFocus,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selected) Box(Modifier.width(3.dp).height(16.dp).background(Parc.Accent, RoundedCornerShape(2.dp)))
+            if (selected) Spacer(Modifier.width(10.dp))
+            Text(label, style = Type.label)
+        }
+    }
 }
 
 @Composable
@@ -66,18 +99,28 @@ fun SettingsScreen() {
     val passthrough = remember { DeviceCapabilities.passthroughFormats(app.context) }
     val hdr = remember { DeviceCapabilities.hdrTypes(app.context) }
     var addonMessage by remember { mutableStateOf<String?>(null) }
+    var category by remember { mutableStateOf(Category.Account) }
     var testing by remember { mutableStateOf(false) }
     var measured by remember { mutableStateOf(repo.prefs.measuredMbps) }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.Settings, onOpen = app.navigator::open)
+        Row(Modifier.fillMaxSize().padding(start = ScreenPadding, top = 6.dp)) {
+            val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+            Column(Modifier.width(230.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Category.values().forEach { c ->
+                    RailItem(c.label, selected = c == category, onFocus = { category = c }, onClick = { focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right) })
+                }
+            }
+            Spacer(Modifier.width(28.dp))
+            androidx.compose.runtime.key(category) {
         LazyColumn(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = ScreenPadding, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth(0.62f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(end = ScreenPadding, top = 8.dp, bottom = 80.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
         ) {
+            if (category == Category.Account) {
             item {
-                Section("Account")
                 if (session == null) {
                     SettingRow("Sign in", onClick = { app.navigator.open(Screen.Login) }, description = "Brings your Stremio add-ons, debrid settings and Continue watching.")
                 } else {
@@ -88,8 +131,9 @@ fun SettingsScreen() {
                     )
                 }
             }
+            }
+            if (category == Category.Streams) {
             item {
-                Section("Choosing a stream")
                 SettingRow(
                     "Highest quality to use",
                     onClick = { change { it.copy(maxQuality = QUALITIES.map { q -> q.first }.next(it.maxQuality)) } },
@@ -149,8 +193,9 @@ fun SettingsScreen() {
             if (settings.autoStart) item {
                 SettingRow("Countdown before it starts", onClick = { change { it.copy(countdownSeconds = COUNTDOWNS.next(it.countdownSeconds)) } }, value = "${settings.countdownSeconds} seconds")
             }
+            }
+            if (category == Category.Tv) {
             item {
-                Section("TV, sound and watching")
                 SettingRow(
                     "Match the film's frame rate",
                     onClick = { change { it.copy(matchFrameRate = !it.matchFrameRate) } },
@@ -176,6 +221,8 @@ fun SettingsScreen() {
                     else "This TV doesn't report HDR, so HDR streams move down the list.",
                 )
             }
+            }
+            if (category == Category.Watching) {
             item {
                 SettingRow(
                     "Remember audio and subtitles per show",
@@ -237,10 +284,13 @@ fun SettingsScreen() {
                     checked = settings.stillWatching,
                 )
             }
+            }
+            if (category == Category.Addons) {
             item {
-                Section("Your add-ons")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingRow("Manage add-ons", onClick = { app.navigator.open(Screen.Addons) }, description = "Reorder, add by link or remove.")
                 if (addons.isEmpty()) Text("Loading…", style = Type.body, color = Parc.TextMuted)
+                }
             }
             addons.forEach { addon ->
                 item(key = addon.transportUrl) {
@@ -257,15 +307,19 @@ fun SettingsScreen() {
                 }
             }
             item {
+              Column {
                 if (addonMessage != null) Text(addonMessage!!, style = Type.body, color = Parc.TextMuted)
                 Text(
                     if (session != null) "Add or remove add-ons in Stremio or at stremio.com; they appear here after the next refresh."
                     else "Sign in to use the add-ons from your Stremio account.",
                     style = Type.small, color = Parc.TextDim, modifier = Modifier.padding(top = 4.dp),
                 )
+              }
             }
+            }
+            if (category == Category.About) {
             item {
-                Section("About")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingRow(
                     "Parc Stream ${BuildConfig.VERSION_NAME}",
                     onClick = { if (update is UpdateState.Available) app.updater.install() else scope.launch { app.updater.check(force = true) } },
@@ -285,11 +339,15 @@ fun SettingsScreen() {
                     onClick = { change { it.copy(checkUpdates = !it.checkUpdates) } },
                     checked = settings.checkUpdates,
                 )
+                }
             }
             item {
                 Row(Modifier.padding(top = 20.dp, bottom = 80.dp)) {
                     ParcButton("Refresh library and add-ons", onClick = { repo.refreshInBackground() })
                 }
+            }
+            }
+        }
             }
         }
     }

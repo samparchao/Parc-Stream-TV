@@ -1,6 +1,15 @@
 package com.parcstream.tv.ui.login
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.parcstream.tv.ui.components.Logo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,25 +71,70 @@ fun LoginScreen(onDone: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(420.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Logo()
-            Spacer(Modifier.height(18.dp))
-            Text("Sign in with your Stremio account", style = Type.title, color = Parc.Text)
-            Text(
-                "Your add-ons, debrid settings and Continue watching come with it.",
-                style = Type.body, color = Parc.TextMuted, modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
-            )
-            Field("Email", email, { email = it }, KeyboardType.Email, ImeAction.Next, VisualTransformation.None) { focus.moveFocus(FocusDirection.Down) }
+    // Slow-moving amber glow and fine diagonal lines behind everything, like the banner art.
+    val drift by androidx.compose.animation.core.rememberInfiniteTransition(label = "glow").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(14_000, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "glowDrift",
+    )
+    val enter = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        enter.animateTo(1f, androidx.compose.animation.core.tween(600, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Parc.Background)
+            .drawBehind {
+                val cx = size.width * (0.25f + 0.5f * drift)
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(Color(0x40F5B640), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(cx, size.height * 0.15f),
+                        radius = size.width * 0.55f,
+                    ),
+                )
+                val step = 46.dp.toPx()
+                var x = -size.height
+                while (x < size.width) {
+                    drawLine(Color(0x0DFFFFFF), androidx.compose.ui.geometry.Offset(x, size.height), androidx.compose.ui.geometry.Offset(x + size.height, 0f), 1.dp.toPx())
+                    x += step
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.width(460.dp).graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 28.dp.toPx() },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Logo(height = 58.dp)
             Spacer(Modifier.height(10.dp))
-            Field("Password", password, { password = it }, KeyboardType.Password, ImeAction.Done, PasswordVisualTransformation()) { submit() }
-            if (error != null) {
-                Text(error!!, style = Type.body, color = Parc.Danger, modifier = Modifier.padding(top = 10.dp))
-            }
-            Spacer(Modifier.height(16.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ParcButton(if (busy) "Signing in…" else "Sign in", onClick = ::submit, primary = true, enabled = !busy, modifier = Modifier.width(260.dp))
-                ParcButton("Continue without an account", onClick = onDone, modifier = Modifier.width(260.dp))
+            Text("Everything you watch, one remote away.", style = Type.body, color = Parc.TextMuted)
+            Spacer(Modifier.height(26.dp))
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xE61B1B1F), RoundedCornerShape(18.dp)).padding(26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Sign in with Stremio", style = Type.title, color = Parc.Text)
+                Text(
+                    "Your add-ons, debrid settings and Continue watching come with it.",
+                    style = Type.body, color = Parc.TextMuted, modifier = Modifier.padding(top = 4.dp, bottom = 18.dp),
+                )
+                Field("Email", email, { email = it }, KeyboardType.Email, ImeAction.Next, VisualTransformation.None) { focus.moveFocus(FocusDirection.Down) }
+                Spacer(Modifier.height(10.dp))
+                Field("Password", password, { password = it }, KeyboardType.Password, ImeAction.Done, PasswordVisualTransformation()) { submit() }
+                if (error != null) {
+                    Text(error!!, style = Type.body, color = Parc.Danger, modifier = Modifier.padding(top = 10.dp))
+                }
+                Spacer(Modifier.height(18.dp))
+                ParcButton(if (busy) "Signing in…" else "Sign in", onClick = ::submit, primary = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                ParcButton("Continue without an account", onClick = onDone, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -96,6 +150,7 @@ private fun Field(
     transformation: VisualTransformation,
     onImeAction: () -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
         onValueChange = onChange,
@@ -105,9 +160,14 @@ private fun Field(
         visualTransformation = transformation,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(onNext = { onImeAction() }, onDone = { onImeAction() }),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
         decorationBox = { inner ->
-            Box(Modifier.fillMaxWidth().background(Parc.Surface, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xFF0F0F11), RoundedCornerShape(10.dp))
+                    .border(2.dp, if (focused) Parc.Accent else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
                 if (value.isEmpty()) Text(hint, style = Type.label, color = Parc.TextDim)
                 inner()
             }

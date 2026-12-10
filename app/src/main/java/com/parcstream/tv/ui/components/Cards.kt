@@ -74,7 +74,7 @@ fun <T> CardRow(
         CompositionLocalProvider(LocalBringIntoViewSpec provides remember(pivot) { PivotBringIntoViewSpec(pivot) }) {
             LazyRow(
                 state = rememberLazyListState(),
-                contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
             ) {
                 items(items, key = key) { item(it) }

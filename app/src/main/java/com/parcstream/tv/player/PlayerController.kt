@@ -94,6 +94,10 @@ class PlayerController(
     var speed by mutableStateOf(1f)
         private set
 
+    /** False until the first picture is ready, and again while a backup stream starts. */
+    var started by mutableStateOf(false)
+        private set
+
     private var current: Stream = initial
     private var switches = 0
     private val tried = mutableSetOf<String>().also { s -> initial.url?.let { s += it } }
@@ -158,6 +162,7 @@ class PlayerController(
         current = stream
         startedAt = System.currentTimeMillis()
         firstFrame = false
+        started = false
         stallStartedAt = 0L
         val builder = MediaItem.Builder().setUri(Uri.parse(stream.url.orEmpty()))
         val config = subtitle?.let {
@@ -210,6 +215,7 @@ class PlayerController(
         buffering = isBuffering
         if (state == Player.STATE_READY) {
             firstFrame = true
+            started = true
             stallStartedAt = 0L
             durationMs = exo.duration.takeIf { it != C.TIME_UNSET } ?: 0L
         }

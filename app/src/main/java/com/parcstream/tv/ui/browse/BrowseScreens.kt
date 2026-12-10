@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -147,8 +148,25 @@ fun MyListScreen() {
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.MyList, onOpen = app.navigator::open)
+        val films = items.filter { it.type == "movie" }
+        val shows = items.filter { it.type == "series" }
+        val other = items.filter { it.type != "movie" && it.type != "series" }
         when {
-            items.isNotEmpty() -> PosterGrid(items.map { it.toPreview() }, rememberLazyGridState(), progress)
+            items.isNotEmpty() -> LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
+                listOf("Films" to films, "Shows" to shows, "Other" to other).filter { it.second.isNotEmpty() }.forEach { (title, list) ->
+                    item(key = title) {
+                        com.parcstream.tv.ui.components.CardRow(
+                            title = "$title · ${list.size}",
+                            items = list,
+                            key = { it.id },
+                            modifier = Modifier.padding(bottom = 14.dp),
+                        ) { entry ->
+                            val meta = entry.toPreview()
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[entry.id] ?: 0f)
+                        }
+                    }
+                }
+            }
             session == null -> CenterMessage("Sign in under Settings to see your list from your Stremio account.")
             else -> CenterMessage("Nothing here yet. Add titles with “Add to My List”.")
         }
