@@ -1,11 +1,12 @@
 name: Fire TV app
 
 # Builds the native app and produces an APK to sideload onto a Fire TV (for example with
-# the Downloader app). Every run uploads the APK as a workflow artifact. Pushing a tag like
-# v0.2.0 also publishes it on the Releases page at a stable link.
+# the Downloader app). Every run uploads the APK as a workflow artifact, and every push to
+# main or claude/native-fire-tv publishes it as a release, which the app updates from.
 #
-# Optional repository secrets for a stable signing key (so updates install over the
-# previous version and keep your login):
+# Builds are signed with one stable key so each update installs over the last one and keeps
+# your login. Without setup, a key is generated once and kept in the Actions cache. For a
+# key that can never be lost, set these repository secrets instead:
 #   PARC_KEYSTORE_BASE64, PARC_KEYSTORE_PASSWORD, PARC_KEY_ALIAS, PARC_KEY_PASSWORD
 
 on:
@@ -35,21 +36,50 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
+      # Updates only install over the old app when every build is signed with the SAME key.
+      # 1) Secrets, if you set them. 2) Otherwise a key generated once and kept in the Actions
+      #    cache, so it survives from build to build without any setup.
+      - name: Restore the signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/parc-signing
+          key: parc-signing-key-v1
       - name: Prepare signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.PARC_KEYSTORE_BASE64 }}
+          SECRET_PASSWORD: ${{ secrets.PARC_KEYSTORE_PASSWORD }}
+          SECRET_ALIAS: ${{ secrets.PARC_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.PARC_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/parc.jks"
-            echo "PARC_KEYSTORE_FILE=$RUNNER_TEMP/parc.jks" >> "$GITHUB_ENV"
+            {
+              echo "PARC_KEYSTORE_FILE=$RUNNER_TEMP/parc.jks"
+              echo "PARC_KEYSTORE_PASSWORD=$SECRET_PASSWORD"
+              echo "PARC_KEY_ALIAS=$SECRET_ALIAS"
+              echo "PARC_KEY_PASSWORD=${SECRET_KEY_PASSWORD:-$SECRET_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the key from repository secrets."
           else
-            echo "::warning::No PARC_KEYSTORE_BASE64 secret: the APK is signed with a throwaway key, so a later build needs an uninstall first."
+            mkdir -p ~/parc-signing
+            if [ ! -f ~/parc-signing/parc.jks ]; then
+              PASS="$(openssl rand -hex 16)"
+              keytool -genkeypair -v -keystore ~/parc-signing/parc.jks -storetype PKCS12 \
+                -alias parc -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Parc Stream" -storepass "$PASS" -keypass "$PASS" >/dev/null 2>&1
+              echo "$PASS" > ~/parc-signing/pass.txt
+              echo "::warning::Generated a new signing key. This one build needs the old app uninstalled first; later builds update in place."
+            fi
+            PASS="$(cat ~/parc-signing/pass.txt)"
+            {
+              echo "PARC_KEYSTORE_FILE=$HOME/parc-signing/parc.jks"
+              echo "PARC_KEYSTORE_PASSWORD=$PASS"
+              echo "PARC_KEY_ALIAS=parc"
+              echo "PARC_KEY_PASSWORD=$PASS"
+            } >> "$GITHUB_ENV"
           fi
       - name: Build APK
         env:
-          PARC_KEYSTORE_PASSWORD: ${{ secrets.PARC_KEYSTORE_PASSWORD }}
-          PARC_KEY_ALIAS: ${{ secrets.PARC_KEY_ALIAS }}
-          PARC_KEY_PASSWORD: ${{ secrets.PARC_KEY_PASSWORD }}
           PARC_VERSION_CODE: ${{ github.run_number }}
           PARC_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('0.1.{0}', github.run_number) }}
         run: ./gradlew assembleRelease --no-daemon
@@ -61,13 +91,15 @@ jobs:
           path: parc-stream-*.apk
           if-no-files-found: error
           retention-days: 30
+      # Every push to main (or this branch) publishes a release, which is what the app's
+      # "Check for updates" and the Downloader link read. Tags publish under their own name.
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'claude/native-fire-tv'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp parc-stream-*.apk parc-stream.apk
-          gh release create "${{ github.ref_name }}" parc-stream.apk \
-            --title "Parc Stream ${{ github.ref_name }}" \
-            --notes "Sideload this APK onto your Fire TV." \
-            || gh release upload "${{ github.ref_name }}" parc-stream.apk --clobber
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || format('v0.1.{0}', github.run_number) }}"
+          gh release create "$TAG" parc-stream.apk --target "${{ github.sha }}" --latest \
+            --title "Parc Stream $TAG" --notes "Sideload this APK onto your Fire TV, or use Settings > Check for updates in the app." \
+            || gh release upload "$TAG" parc-stream.apk --clobber

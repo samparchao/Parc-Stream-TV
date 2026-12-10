@@ -22,3 +22,9 @@ The APK lands in `app/build/outputs/apk/release/`. CI builds it on every push; p
 `https://github.com/samparchao/Parc-Stream-TV/releases/latest/download/parc-stream.apk` (a handy Downloader link).
 
 Optional secrets `PARC_KEYSTORE_BASE64`, `PARC_KEYSTORE_PASSWORD`, `PARC_KEY_ALIAS`, `PARC_KEY_PASSWORD` give a stable signing key so updates install over the previous version.
+
+## Updating the app
+
+Every push to `main` (or `claude/native-fire-tv`) builds a signed APK and publishes it as a release.
+On the TV open **Settings → Check for updates** and install; the first time, Fire OS asks to allow the app to install apps.
+All builds use the same signing key, so updates install over the old version and keep you signed in.
