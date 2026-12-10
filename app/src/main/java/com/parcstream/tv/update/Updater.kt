@@ -83,7 +83,10 @@ class Updater(private val context: Context, private val prefs: Prefs) {
                 else UpdateState.UpToDate
             }
         } catch (error: Exception) {
-            if (force) UpdateState.Failed("Couldn't reach GitHub. Try again in a moment.") else UpdateState.Idle
+            if (!force) UpdateState.Idle
+            else if (error is com.parcstream.tv.data.HttpException && error.code == 404)
+                UpdateState.Failed("No update found. GitHub shows nothing here: either no release is published yet, or the repository is private.")
+            else UpdateState.Failed("Couldn't reach GitHub (${error.javaClass.simpleName}). Try again in a moment.")
         }
     }
 
