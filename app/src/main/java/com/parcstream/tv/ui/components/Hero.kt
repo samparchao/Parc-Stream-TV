@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -54,7 +55,7 @@ import com.parcstream.tv.ui.theme.Type
 fun HeroBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp = 360.dp, startFraction: Float = 0.22f) {
     BoxWithConstraints(modifier.fillMaxWidth().height(height)) {
         val left = maxWidth * startFraction
-        Box(Modifier.padding(start = left).fillMaxSize()) {
+        Box(Modifier.padding(start = left).fillMaxSize().clipToBounds()) {
             Crossfade(targetState = imageUrl, animationSpec = tween(450), label = "backdrop") { url ->
                 if (url != null) {
                     // A slow drift (a few percent over 24 s) on the GPU layer, like the mockup.
