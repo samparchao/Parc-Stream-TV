@@ -163,6 +163,15 @@ class PlayerController(
             .setLoadControl(loadControl)
             .build()
             .also { it.addListener(this) }
+        exo.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (droppedFrames < 3) return
+                val text = exo.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                val h = mediaInfo?.height
+                PlaybackLog.add("$clock  $droppedFrames frames in ${elapsedMs / 1000}s · subtitles ${if (text) "on" else "off"} · ${if (h != null) "${h}p" else "?"} · ${mediaInfo?.audio ?: "?"}${if (mediaInfo?.passthrough == true) " passthrough" else ""}")
+            }
+        })
         // Subtitles start off; the matching language is switched on once tracks are known.
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)

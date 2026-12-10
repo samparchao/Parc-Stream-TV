@@ -372,6 +372,13 @@ fun SettingsScreen() {
             }
             if (category == Category.About) {
             item {
+                SettingRow(
+                    "Playback log",
+                    onClick = {},
+                    description = com.parcstream.tv.player.PlaybackLog.text(),
+                )
+            }
+            item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingRow(
                     "Parc Stream ${BuildConfig.VERSION_NAME}",
