@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +48,7 @@ import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 
 @Composable
-private fun PosterGrid(items: List<MetaPreview>, state: LazyGridState, progress: Map<String, Float>, modifier: Modifier = Modifier) {
+private fun PosterGrid(items: List<MetaPreview>, state: LazyGridState, progress: Map<String, Float>, watched: Set<String>, modifier: Modifier = Modifier) {
     val app = app()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(PosterWidth + 8.dp),
@@ -58,7 +59,7 @@ private fun PosterGrid(items: List<MetaPreview>, state: LazyGridState, progress:
         modifier = modifier.fillMaxSize(),
     ) {
         items(items, key = { it.id }) { meta ->
-            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f)
+            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched)
         }
     }
 }
@@ -105,9 +106,18 @@ fun BrowseScreen(screen: Screen, type: String) {
         value = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
     }
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
+    val watchedIds = remember(library) { library.filter { it.watched }.map { it.id }.toSet() }
+    var showGrid by rememberSaveable(type) { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = showGrid) { showGrid = false; genre = null }
     val gridState = rememberLazyGridState()
     LaunchedEffect(source?.second?.id, genre) { gridState.scrollToItem(0) }
 
+    if (!showGrid) {
+        BrowseOverview(screen, type, sources, progress, watchedIds) { index, g ->
+            sourceIndex = index; genre = g; showGrid = true
+        }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         TopBar(screen, onOpen = app.navigator::open)
         if (sources.size > 1) {
@@ -131,7 +141,7 @@ fun BrowseScreen(screen: Screen, type: String) {
             sources.isEmpty() -> CenterMessage("None of your add-ons have a $type catalog.")
             items == null -> CenterMessage("Loading…")
             items!!.isEmpty() -> CenterMessage("Nothing here.")
-            else -> PosterGrid(items!!, gridState, progress)
+            else -> PosterGrid(items!!, gridState, progress, watchedIds)
         }
     }
 }
@@ -143,7 +153,10 @@ fun MyListScreen() {
     val library by app.repository.library.collectAsState()
     val session by app.repository.session.collectAsState()
     val items = remember(library) {
-        library.filter { it.inLibrary }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
+        library.filter { it.inLibrary && !it.watched }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
+    }
+    val seen = remember(library) {
+        library.filter { it.inLibrary && it.watched }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
     }
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
     Column(Modifier.fillMaxSize()) {
@@ -152,8 +165,8 @@ fun MyListScreen() {
         val shows = items.filter { it.type == "series" }
         val other = items.filter { it.type != "movie" && it.type != "series" }
         when {
-            items.isNotEmpty() -> LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
-                listOf("Films" to films, "Shows" to shows, "Other" to other).filter { it.second.isNotEmpty() }.forEach { (title, list) ->
+            (items.isNotEmpty() || seen.isNotEmpty()) -> LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
+                listOf("Films" to films, "Shows" to shows, "Other" to other, "Watched" to seen).filter { it.second.isNotEmpty() }.forEach { (title, list) ->
                     item(key = title) {
                         com.parcstream.tv.ui.components.CardRow(
                             title = "$title · ${list.size}",
@@ -162,7 +175,7 @@ fun MyListScreen() {
                             modifier = Modifier.padding(bottom = 14.dp),
                         ) { entry ->
                             val meta = entry.toPreview()
-                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[entry.id] ?: 0f)
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[entry.id] ?: 0f, watched = entry.watched)
                         }
                     }
                 }
@@ -211,7 +224,7 @@ fun SearchScreen() {
             list.isEmpty() -> CenterMessage("No results for “$submitted”.")
             else -> {
                 val all = list.flatMap { it.second }.distinctBy { it.id }
-                PosterGrid(all, rememberLazyGridState(), emptyMap())
+                PosterGrid(all, rememberLazyGridState(), emptyMap(), emptySet())
             }
         }
     }
@@ -240,4 +253,62 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () 
             }
         },
     )
+}
+
+
+/** The front page of Movies / Series: genres to jump into, every catalogue as a row, "see all" for the grid. */
+@Composable
+private fun BrowseOverview(
+    screen: Screen,
+    type: String,
+    sources: List<Pair<Addon, com.parcstream.tv.data.ManifestCatalog>>,
+    progress: Map<String, Float>,
+    watched: Set<String>,
+    open: (sourceIndex: Int, genre: String?) -> Unit,
+) {
+    val app = app()
+    val repo = app.repository
+    val genreSource = sources.indexOfFirst { it.second.genres.isNotEmpty() }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(screen, onOpen = app.navigator::open)
+        if (sources.isEmpty()) {
+            CenterMessage("None of your add-ons have a $type catalog.")
+            return
+        }
+        LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
+            item(key = "jump") {
+                Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { Text("See all", style = Type.label, color = Parc.TextMuted, modifier = Modifier.padding(end = 4.dp, top = 8.dp)) }
+                        itemsIndexed(sources) { index, (addon, catalog) ->
+                            Chip((catalog.name ?: catalog.id.replaceFirstChar { it.uppercase() }) + if (addon.flags.official) "" else " · ${addon.manifest.name}", false) { open(index, null) }
+                        }
+                    }
+                    if (genreSource >= 0) {
+                        LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { Text("Genre", style = Type.label, color = Parc.TextMuted, modifier = Modifier.padding(end = 4.dp, top = 8.dp)) }
+                            items(sources[genreSource].second.genres) { g -> Chip(g, false) { open(genreSource, g) } }
+                        }
+                    }
+                }
+            }
+            sources.forEachIndexed { index, (addon, catalog) ->
+                item(key = "${addon.transportUrl}/${catalog.id}") {
+                    val list by produceState<List<MetaPreview>?>(null, addon.transportUrl, catalog.id) {
+                        value = runCatching { repo.catalogs.catalog(addon, type, catalog.id, emptyMap()) }.getOrDefault(emptyList())
+                    }
+                    val name = (catalog.name ?: catalog.id.replaceFirstChar { it.uppercase() }) +
+                        if (addon.flags.official) "" else " · ${addon.manifest.name}"
+                    val loaded = list
+                    if (loaded == null) {
+                        Text(name, style = Type.rowTitle, color = Parc.TextMuted, modifier = Modifier.padding(start = ScreenPadding, top = 8.dp, bottom = 20.dp))
+                    } else if (loaded.isNotEmpty()) {
+                        com.parcstream.tv.ui.components.CardRow(title = name, items = loaded.take(24), key = { it.id }, modifier = Modifier.padding(bottom = 6.dp)) { meta ->
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

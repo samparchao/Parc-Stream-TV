@@ -275,6 +275,16 @@ data class LibraryItem(
     /** In "My List": added on purpose, not just watched once. */
     val inLibrary: Boolean get() = !removed && !temp
 
+    /**
+     * A film counts as watched when Stremio says so, or it's nearly over: a few minutes left is
+     * just the credits. Shows are judged per episode, so they never count here.
+     */
+    val watched: Boolean
+        get() = type == "movie" && (
+            state.flaggedWatched > 0 || state.timesWatched > 0 || progress >= 0.92f ||
+                (state.duration > 0 && state.timeOffset > 0 && state.duration - state.timeOffset <= 6 * 60_000)
+            )
+
     val minutesLeft: Int?
         get() = if (state.duration > 0 && state.timeOffset > 0) ((state.duration - state.timeOffset) / 60000).toInt().coerceAtLeast(1) else null
 }

@@ -92,6 +92,7 @@ fun PosterCard(
     progress: Float = 0f,
     onFocus: (() -> Unit)? = null,
     width: Dp = PosterWidth,
+    watched: Boolean = false,
 ) {
     Surface(
         onClick = onClick,
@@ -119,7 +120,8 @@ fun PosterCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        if (progress > 0f) {
+        if (watched) WatchedBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
+        else if (progress > 0f) {
             ProgressStrip(progress, Modifier.align(Alignment.BottomCenter))
         }
     }
@@ -139,8 +141,8 @@ fun ContinueCard(
     onFocus: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val alpha by androidx.compose.animation.core.animateFloatAsState(if (dim) 0.55f else 1f, tween(220), label = "dim")
-    val width by animateDpAsState(if (focused) 240.dp else 158.dp, tween(260), label = "width")
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (dim) 0.55f else 1f, tween(300), label = "dim")
+    val width by animateDpAsState(if (focused) 240.dp else 158.dp, tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "width")
     val episode = episodeLabel(item.state.videoId, item.id)
     val started = item.state.timeOffset > 1000
     Surface(
@@ -176,8 +178,8 @@ fun ContinueCard(
             ).joinToString(" · ")
             androidx.compose.animation.AnimatedVisibility(
                 visible = focused && sub.isNotEmpty(),
-                enter = androidx.compose.animation.fadeIn(tween(220, 80)) + androidx.compose.animation.slideInVertically(tween(260, 80)) { it },
-                exit = androidx.compose.animation.fadeOut(tween(100)),
+                enter = androidx.compose.animation.fadeIn(tween(300, 140, androidx.compose.animation.core.FastOutSlowInEasing)),
+                exit = androidx.compose.animation.fadeOut(tween(120)),
             ) { Text(sub, style = Type.small, color = Parc.Accent) }
         }
         if (started) ProgressStrip(item.progress, Modifier.align(Alignment.BottomCenter))

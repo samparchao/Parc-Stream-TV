@@ -112,7 +112,7 @@ fun StreamsScreen(screen: Screen.Streams) {
     val ranked = remember(vm.groups, settings, connection, runtime) {
         StreamRanking.rank(
             vm.groups,
-            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly),
+            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language),
             StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(screen.meta.id)),
         )
     }

@@ -39,7 +39,7 @@ object NextEpisode {
         val connection = settings.connectionMbps ?: repo.prefs.measuredMbps
         StreamRanking.rank(
             groups,
-            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly),
+            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language),
             StreamRanking.Context(type, runtimeMin, connection, displayHdr, repo.prefs.lastStreamKey(showId)),
         ).ranked.firstOrNull()?.stream
     }

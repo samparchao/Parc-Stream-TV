@@ -49,6 +49,8 @@ object StreamRanking {
         val maxQuality: Int = 1080,
         val sourceOrder: List<String> = listOf("comet", "torrentio"),
         val cachedOnly: Boolean = true,
+        /** ISO 639-2 language to prefer, e.g. "eng"; streams that are only in other languages sink. */
+        val language: String? = "eng",
     )
 
     data class Context(
@@ -220,6 +222,7 @@ object StreamRanking {
             listOf(
                 b(c.info.lastUsed && fits(c)) - b(a.info.lastUsed && fits(a)),
                 cachedRank(a.info.cached) - cachedRank(c.info.cached),
+                Languages.mismatch(a.stream.text, prefs.language) - Languages.mismatch(c.stream.text, prefs.language),
                 b(fits(c)) - b(fits(a)),
                 b(showable(c)) - b(showable(a)),
                 (c.info.quality ?: 0) - (a.info.quality ?: 0),

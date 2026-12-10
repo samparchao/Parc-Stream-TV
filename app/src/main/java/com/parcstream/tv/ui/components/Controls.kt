@@ -178,3 +178,22 @@ class PivotBringIntoViewSpec(private val offsetPx: Float) : BringIntoViewSpec {
 fun LoadingDots(modifier: Modifier = Modifier) {
     Text("Loading…", style = Type.body, color = Parc.TextMuted, modifier = modifier)
 }
+
+/** An obvious "seen it" mark: an amber disc with a dark eye. */
+@Composable
+fun WatchedBadge(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 26.dp) {
+    androidx.compose.foundation.Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        drawCircle(Parc.Accent)
+        val eye = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.18f, h * 0.5f)
+            quadraticBezierTo(w * 0.5f, h * 0.18f, w * 0.82f, h * 0.5f)
+            quadraticBezierTo(w * 0.5f, h * 0.82f, w * 0.18f, h * 0.5f)
+            close()
+        }
+        drawPath(eye, Parc.OnAccent)
+        drawCircle(Parc.Accent, radius = w * 0.14f, center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.5f))
+        drawCircle(Parc.OnAccent, radius = w * 0.07f, center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.5f))
+    }
+}

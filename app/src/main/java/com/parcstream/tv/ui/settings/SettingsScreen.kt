@@ -135,6 +135,14 @@ fun SettingsScreen() {
             if (category == Category.Streams) {
             item {
                 SettingRow(
+                    "Language",
+                    onClick = { change { it.copy(language = com.parcstream.tv.domain.Languages.next(it.language)) } },
+                    description = "Streams in this language come first, and it is picked for audio when a file has several. If the audio is in another language, subtitles turn on in this one.",
+                    value = com.parcstream.tv.domain.Languages.name(settings.language),
+                )
+            }
+            item {
+                SettingRow(
                     "Highest quality to use",
                     onClick = { change { it.copy(maxQuality = QUALITIES.map { q -> q.first }.next(it.maxQuality)) } },
                     description = if (settings.maxQuality == 2160) "4K streams only show up once 4K is also on in your debrid service's settings."
@@ -339,6 +347,16 @@ fun SettingsScreen() {
                     onClick = { change { it.copy(checkUpdates = !it.checkUpdates) } },
                     checked = settings.checkUpdates,
                 )
+                }
+            }
+            item {
+                Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SettingRow("Made by", onClick = {}, value = "Samuel Teixeira Parchao")
+                    SettingRow(
+                        "Credits",
+                        onClick = {},
+                        description = "Parc Stream is built on Stremio: your account, library, watch progress and add-ons all come from Stremio’s open add-on protocol and services, and titles, posters and details come from Stremio’s Cinemeta catalogue. Thank you to the Stremio team. Parc Stream is an independent app and is not affiliated with or endorsed by Stremio. Playback uses Android Media3 (ExoPlayer); skip-intro timings come from SkipDB; subtitles from your OpenSubtitles add-on.",
+                    )
                 }
             }
             item {

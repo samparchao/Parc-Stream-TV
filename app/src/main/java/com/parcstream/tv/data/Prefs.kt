@@ -25,6 +25,8 @@ data class Settings(
     val rememberTracks: Boolean = true,
     val stillWatching: Boolean = true,
     val checkUpdates: Boolean = true,
+    /** Preferred language for streams, audio and subtitles (ISO 639-2). */
+    val language: String = "eng",
     /** ISO 639-2 code such as "eng"; null = subtitles off unless the show remembers one. */
     val subtitleLanguage: String? = null,
     /** Subtitle text size in percent. */

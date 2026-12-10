@@ -90,7 +90,7 @@ fun HomeScreen() {
     val settings by repo.prefs.settings.collectAsState()
 
     val continueWatching = remember(library) {
-        library.filter { it.inContinueWatching }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }.take(20)
+        library.filter { it.inContinueWatching && !it.watched }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }.take(20)
     }
     val seed = remember(library) {
         library.filter { it.id.startsWith("tt") && (it.type == "movie" || it.type == "series") && it.state.lastWatched != null }
@@ -299,12 +299,14 @@ private fun CatalogRow(
     val title = rowTitle(row)
     val library by app.repository.library.collectAsState()
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
+    val watchedIds = remember(library) { library.filter { it.watched }.map { it.id }.toSet() }
     CardRow(title = title, items = list.take(30), key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
         PosterCard(
             meta = meta,
             onClick = { app.navigator.open(Screen.Details(meta)) },
             modifier = restorable(meta, meta == list.first()),
             progress = progress[meta.id] ?: 0f,
+            watched = meta.id in watchedIds,
             onFocus = {
                 onRowFocus()
                 onHero(HeroState(meta, listOfNotNull(typeLabel(meta.type), meta.genres?.firstOrNull()).joinToString(" · ")))

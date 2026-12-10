@@ -180,8 +180,12 @@ fun PlayerScreen(screen: Screen.Player) {
             if (!applied && controller.audioTracks.isNotEmpty()) {
                 applied = true
                 val remembered = if (settings.rememberTracks) repo.prefs.showTracks(screen.meta.id) else null
-                remembered?.audio?.let { lang -> controller.audioTracks.firstOrNull { it.language == lang && !it.selected }?.let { controller.selectAudio(it.id) } }
-                val subLang = remembered?.subtitles ?: settings.subtitleLanguage.takeIf { remembered?.subtitlesOff != true }
+                val wantAudio = remembered?.audio ?: settings.language
+                val audioMatches = controller.audioTracks.any { it.language == wantAudio }
+                if (audioMatches) controller.audioTracks.firstOrNull { it.language == wantAudio && !it.selected }?.let { controller.selectAudio(it.id) }
+                // Audio in another language and nothing chosen for subtitles: show them in the preferred one.
+                val needSubs = remembered == null && settings.subtitleLanguage == null && !audioMatches && controller.audioTracks.any { it.language != null }
+                val subLang = remembered?.subtitles ?: (settings.subtitleLanguage ?: settings.language.takeIf { needSubs }).takeIf { remembered?.subtitlesOff != true }
                 if (subLang != null) controller.textTracks.firstOrNull { it.language == subLang }?.let { controller.selectText(it.id) }
             }
         }
