@@ -33,6 +33,14 @@ data class Settings(
     val subtitleLanguage: String? = null,
     /** Subtitle text size in percent. */
     val subtitleSize: Int = 100,
+    /** Index into the colours in SubtitleStyle (0 white, 1 yellow, 2 cyan). */
+    val subtitleColor: Int = 0,
+    /** 0 outline, 1 shadow, 2 dark box. */
+    val subtitleLook: Int = 0,
+    /** 0 low, 1 normal, 2 high. */
+    val subtitlePosition: Int = 1,
+    /** Free OMDb key; lets Rotten Tomatoes scores show. */
+    val omdbKey: String = "",
     /** Netflix-style "Skip intro" and "Next episode" prompts. */
     val skipPrompts: Boolean = true,
     val autoSkipIntro: Boolean = false,

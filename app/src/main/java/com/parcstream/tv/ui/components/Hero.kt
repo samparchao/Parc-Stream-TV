@@ -37,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -159,7 +162,18 @@ fun HeroText(
 @Composable
 fun Facts(meta: MetaPreview, qualityBadge: String?, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        meta.imdbRating?.takeIf { it.isNotBlank() }?.let { Text("★ $it", style = Type.bodyStrong, color = Parc.Success) }
+        meta.imdbRating?.takeIf { it.isNotBlank() }?.let { Text("IMDb $it", style = Type.bodyStrong, color = Color(0xFFF5C518)) }
+        val app = com.parcstream.tv.ui.app()
+        val key = app.repository.prefs.settings.collectAsState().value.omdbKey
+        val scores by produceState<com.parcstream.tv.data.Scores?>(null, meta.id, key) { value = app.repository.ratings.scores(meta.id, key) }
+        scores?.rottenTomatoes?.let { rt ->
+            val fresh = rt.removeSuffix("%").toIntOrNull()?.let { it >= 60 } ?: true
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(12.dp).background(if (fresh) Color(0xFFFA320A) else Color(0xFF6FAE3F), androidx.compose.foundation.shape.CircleShape))
+                Text(rt, style = Type.bodyStrong, color = Parc.Text)
+            }
+        }
+        scores?.metacritic?.let { Text("Metacritic $it", style = Type.body, color = Parc.TextMuted) }
         meta.year?.let { Text(it, style = Type.body, color = Parc.TextMuted) }
         meta.runtime?.takeIf { it.isNotBlank() }?.let { Text(it, style = Type.body, color = Parc.TextMuted) }
         meta.genres?.take(2)?.takeIf { it.isNotEmpty() }?.let {

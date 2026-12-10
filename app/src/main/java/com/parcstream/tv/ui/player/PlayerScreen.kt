@@ -336,6 +336,11 @@ fun PlayerScreen(screen: Screen.Player) {
                     controller.seekTo(intro.to)
                     return@onPreviewKeyEvent true
                 }
+                // While "Up next" is on screen, OK means "play it now", never pause.
+                if (upNextSeconds >= 0 && nextVideo != null && (e.key == Key.DirectionCenter || e.key == Key.Enter)) {
+                    goNext(false)
+                    return@onPreviewKeyEvent true
+                }
                 when (e.key) {
                     Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> { controller.togglePlay(); overlay = true; true }
                     Key.MediaNext, Key.MediaSkipForward -> { if (nextVideo != null) goNext(false); nextVideo != null }
@@ -361,10 +366,10 @@ fun PlayerScreen(screen: Screen.Player) {
         // Subtitles are drawn by ExoPlayer's own view so they stay sharp.
         AndroidView(
             modifier = Modifier.fillMaxSize(),
+            update = { com.parcstream.tv.player.SubtitleStyle.apply(it, settings) },
             factory = { ctx ->
                 androidx.media3.ui.SubtitleView(ctx).apply {
-                    setUserDefaultStyle()
-                    setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleSize / 100f)
+                    com.parcstream.tv.player.SubtitleStyle.apply(this, settings)
                     controller.exo.addListener(object : androidx.media3.common.Player.Listener {
                         override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                             // A "later" delay for subtitles inside the file holds each change back.
@@ -408,6 +413,18 @@ fun PlayerScreen(screen: Screen.Player) {
                         repeat(2) { Box(Modifier.size(width = 12.dp, height = 38.dp).background(Color.White, RoundedCornerShape(3.dp))) }
                     }
                 }
+            }
+        }
+
+        if (!controller.playing && !controller.buffering && controller.started && nextVideo != null && menu == MenuKind.None && message == null && !askStill) {
+            Row(
+                Modifier.align(Alignment.CenterEnd).padding(end = 48.dp)
+                    .background(Color(0xCC000000), RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("▼", style = Type.button, color = Parc.Accent)
+                Spacer(Modifier.width(10.dp))
+                Text("Next episode", style = Type.button, color = Parc.Text)
             }
         }
 
@@ -472,7 +489,7 @@ fun PlayerScreen(screen: Screen.Player) {
                 Text("Up next in $upNextSeconds s", style = Type.tag, color = Parc.Accent)
                 Text(nextVideo?.label.orEmpty(), style = Type.rowTitle, color = Parc.Text)
                 Spacer(Modifier.height(10.dp))
-                ParcButton("Play now", { goNext(false) }, primary = true)
+                ParcButton("Play now  (press OK)", { goNext(false) }, primary = true)
             }
         }
 
@@ -577,7 +594,14 @@ private fun TrackMenu(
     onClose: () -> Unit,
 ) {
     val firstFocus = remember(kind) { FocusRequester() }
-    LaunchedEffect(kind) { delay(60); runCatching { firstFocus.requestFocus() } }
+    val nextFocus = remember { FocusRequester() }
+    // Opening the menu with ▼ lands on "Next episode" when there is one; switching tabs keeps the tab's own list.
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(kind) {
+        delay(60)
+        if (!opened && nextLabel != null) runCatching { nextFocus.requestFocus() } else runCatching { firstFocus.requestFocus() }
+        opened = true
+    }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.width(540.dp).fillMaxSize().background(Parc.Background).padding(24.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -587,7 +611,7 @@ private fun TrackMenu(
             }
             if (nextLabel != null) {
                 Spacer(Modifier.height(10.dp))
-                ParcButton("Next episode  ▶  $nextLabel", onNext, Modifier.fillMaxWidth(), primary = true)
+                ParcButton("Next episode  ▶  $nextLabel", onNext, Modifier.fillMaxWidth().focusRequester(nextFocus), primary = true)
             }
             Spacer(Modifier.height(16.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {

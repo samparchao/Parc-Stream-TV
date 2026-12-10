@@ -79,6 +79,7 @@ fun StreamsScreen(screen: Screen.Streams) {
 
     // Ask every stream add-on at once; show whatever has arrived as soon as the first answers.
     LaunchedEffect(videoId, addons) {
+        repo.cachedStreams(videoId)?.let { vm.groups = it; vm.loading = false; return@LaunchedEffect }
         vm.loading = true
         vm.groups = emptyList()
         val streamAddons = addons.filter { it.manifest.provides("stream", type, videoId) }

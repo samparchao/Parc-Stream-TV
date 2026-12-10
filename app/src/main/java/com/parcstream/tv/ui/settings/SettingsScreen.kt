@@ -3,6 +3,7 @@ package com.parcstream.tv.ui.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -60,7 +61,7 @@ private fun speedLabel(mbps: Double?, measured: Double?) = when (mbps) {
 private fun <T> List<T>.next(current: T): T = this[(indexOf(current) + 1).mod(size)]
 
 private enum class Category(val label: String) {
-    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Addons("Add-ons"), About("About and updates")
+    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Appearance("Appearance"), Addons("Add-ons"), About("About and updates")
 }
 
 /** One entry in the left-hand list. Focusing it shows its settings on the right. */
@@ -299,18 +300,42 @@ fun SettingsScreen() {
             }
             item {
                 SettingRow(
-                    "Subtitle size",
-                    onClick = { change { it.copy(subtitleSize = SUB_SIZES.next(it.subtitleSize)) } },
-                    value = "${settings.subtitleSize}%",
-                )
-            }
-            item {
-                SettingRow(
                     "Ask “Are you still watching?”",
                     onClick = { change { it.copy(stillWatching = !it.stillWatching) } },
                     description = "After three episodes in a row without touching the remote, pauses and asks.",
                     checked = settings.stillWatching,
                 )
+            }
+            }
+            if (category == Category.Appearance) {
+            item {
+                Text("Subtitles", style = Type.rowTitle, color = Parc.Text)
+            }
+            item { SubtitlePreview(settings) }
+            item {
+                SettingRow("Size", onClick = { change { it.copy(subtitleSize = SUB_SIZES.next(it.subtitleSize)) } }, value = "${settings.subtitleSize}%")
+            }
+            item {
+                SettingRow("Colour", onClick = { change { it.copy(subtitleColor = (it.subtitleColor + 1) % com.parcstream.tv.player.SubtitleStyle.COLORS.size) } },
+                    value = com.parcstream.tv.player.SubtitleStyle.COLORS.getOrElse(settings.subtitleColor) { com.parcstream.tv.player.SubtitleStyle.COLORS[0] }.first)
+            }
+            item {
+                SettingRow("Style", onClick = { change { it.copy(subtitleLook = (it.subtitleLook + 1) % com.parcstream.tv.player.SubtitleStyle.LOOKS.size) } },
+                    value = com.parcstream.tv.player.SubtitleStyle.LOOKS.getOrElse(settings.subtitleLook) { "Outline" })
+            }
+            item {
+                SettingRow("Position", onClick = { change { it.copy(subtitlePosition = (it.subtitlePosition + 1) % com.parcstream.tv.player.SubtitleStyle.POSITIONS.size) } },
+                    value = com.parcstream.tv.player.SubtitleStyle.POSITIONS.getOrElse(settings.subtitlePosition) { "Normal" })
+            }
+            item {
+                Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Ratings", style = Type.rowTitle, color = Parc.Text)
+                    Text(
+                        "IMDb scores always show. For Rotten Tomatoes, get a free key at omdbapi.com/apikey.aspx (it is emailed to you), then type it here.",
+                        style = Type.small, color = Parc.TextMuted,
+                    )
+                    com.parcstream.tv.ui.components.TextBox(settings.omdbKey, { v -> change { it.copy(omdbKey = v.trim()) } }, "OMDb key (optional)", Modifier.width(420.dp))
+                }
             }
             }
             if (category == Category.Addons) {
@@ -388,5 +413,24 @@ fun SettingsScreen() {
         }
             }
         }
+    }
+}
+
+
+/** The real subtitle renderer on a sample scene, so every change shows straight away. */
+@Composable
+private fun SubtitlePreview(settings: com.parcstream.tv.data.Settings) {
+    Box(
+        Modifier.width(340.dp).height(191.dp).clip(RoundedCornerShape(10.dp))
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF22303C), Color(0xFF8A9BA8), Color(0xFFE8E2D4)))),
+    ) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx -> androidx.media3.ui.SubtitleView(ctx) },
+            update = { view ->
+                com.parcstream.tv.player.SubtitleStyle.apply(view, settings)
+                view.setCues(listOf(androidx.media3.common.text.Cue.Builder().setText("This is how subtitles will look.").build()))
+            },
+        )
     }
 }

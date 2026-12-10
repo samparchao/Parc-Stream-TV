@@ -76,6 +76,14 @@ fun DetailsScreen(screen: Screen.Details) {
 
     val resume = item?.takeIf { it.inContinueWatching || it.state.videoId != null }
     val playRequester = remember { FocusRequester() }
+    // Start-up: while you read the page, the streams for what Play would start are already being fetched.
+    val playTarget = if (isSeries) {
+        resume?.state?.videoId?.takeIf { id -> meta?.videos?.any { it.id == id } == true }
+            ?: meta?.videos?.firstOrNull { it.season == activeSeason }?.id
+    } else screen.meta.id
+    LaunchedEffect(playTarget, addons) {
+        if (playTarget != null && meta != null) repo.prefetchStreams(addons, screen.meta.type, playTarget)
+    }
     LaunchedEffect(meta?.id) { runCatching { playRequester.requestFocus() } }
     val seenIds by repo.seen.collectAsState()
     val overrides by repo.prefs.overrides.collectAsState()

@@ -36,6 +36,24 @@ class Repository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val catalogs = Catalogs(addonClient)
+    val ratings = Ratings(context)
+
+    private val streamCache = android.util.LruCache<String, Pair<Long, List<com.parcstream.tv.domain.StreamRanking.Group>>>(12)
+
+    /** Streams fetched in the last few minutes for [videoId], if any. */
+    fun cachedStreams(videoId: String): List<com.parcstream.tv.domain.StreamRanking.Group>? =
+        streamCache.get(videoId)?.takeIf { System.currentTimeMillis() - it.first < 5 * 60_000 }?.second
+
+    /** Quietly asks the stream add-ons ahead of time, so the stream list opens instantly. */
+    fun prefetchStreams(addons: List<Addon>, type: String, videoId: String) {
+        if (cachedStreams(videoId) != null) return
+        scope.launch {
+            val answers = runCatching { addonClient.allStreams(addons, type, videoId, timeoutMs = 15_000) }.getOrNull() ?: return@launch
+            if (answers.any { it.failed }) return@launch
+            val groups = answers.map { com.parcstream.tv.domain.StreamRanking.Group(it.addon.manifest.name, it.streams.filter { s -> s.playable }) }
+            if (groups.any { it.streams.isNotEmpty() }) streamCache.put(videoId, System.currentTimeMillis() to groups)
+        }
+    }
 
     private val _session = MutableStateFlow(prefs.session)
     val session: StateFlow<Session?> = _session.asStateFlow()

@@ -199,25 +199,22 @@ fun SearchScreen() {
     var recents by remember { mutableStateOf(repo.prefs.recentSearches) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    fun run(text: String) {
+    fun run(text: String, remember: Boolean = true) {
         val clean = text.trim()
-        query = clean
+        if (remember) query = clean
         submitted = clean
-        if (clean.length >= 2) {
+        if (remember && clean.length >= 2) {
             recents = (listOf(clean) + recents.filterNot { it.equals(clean, true) }).take(8)
             repo.prefs.recentSearches = recents
         }
     }
 
-    val speech = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
-        result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { run(it) }
+    // Search as you type: wait for a short pause so the keyboard (or voice dictation) can finish.
+    LaunchedEffect(query) {
+        if (query.trim() == submitted) return@LaunchedEffect
+        kotlinx.coroutines.delay(700)
+        run(query, remember = false)
     }
-    val speechIntent = remember {
-        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a title")
-    }
-    val canSpeak = remember { speechIntent.resolveActivity(context.packageManager) != null }
 
     val results by produceState<List<Pair<String, List<MetaPreview>>>?>(null, submitted, addons) {
         if (submitted.length < 2) { value = emptyList(); return@produceState }
@@ -251,7 +248,7 @@ fun SearchScreen() {
         TopBar(Screen.Search, onOpen = app.navigator::open)
         Row(Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp).fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SearchField(query, onChange = { query = it }, onSearch = { run(query) })
-            if (canSpeak) com.parcstream.tv.ui.components.ParcButton("🎤 Speak", { runCatching { speech.launch(speechIntent) } })
+            Text("🎤 With the keyboard open, hold the remote's voice button and say a title: it types for you.", style = Type.small, color = Parc.TextDim, modifier = Modifier.weight(1f))
         }
         val list = results
         when {
@@ -291,8 +288,8 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () 
         singleLine = true,
         textStyle = Type.label.copy(color = Parc.Text),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(Parc.Accent),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSearch() }),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSearch() }),
         modifier = Modifier.fillMaxWidth(0.5f),
         decorationBox = { inner ->
             androidx.compose.foundation.layout.Box(
