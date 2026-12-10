@@ -23,7 +23,7 @@ sealed class Screen(val key: String) {
     data class Details(val meta: MetaPreview) : Screen("details:${meta.id}")
 
     /** Choosing a stream for a movie (video id = meta id) or an episode. */
-    data class Streams(val meta: MetaPreview, val video: Video?, val autoPlay: Boolean = true, val fromStart: Boolean = false) :
+    data class Streams(val meta: MetaPreview, val video: Video?, val autoPlay: Boolean = true, val fromStart: Boolean = false, val instant: Boolean = false) :
         Screen("streams:${meta.id}:${video?.id ?: meta.id}")
 
     /** [streams] is the ranked list, best first, used for backups if one fails. */

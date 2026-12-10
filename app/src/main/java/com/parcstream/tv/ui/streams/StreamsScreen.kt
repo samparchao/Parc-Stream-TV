@@ -130,8 +130,11 @@ fun StreamsScreen(screen: Screen.Streams) {
 
     // Countdown: starts once every add-on has answered and stops the moment anyone moves.
     val best = picks.best
-    val counting = settings.autoStart && screen.autoPlay && best != null && !vm.loading && !vm.stopped
-    var remaining by remember(videoId) { mutableIntStateOf(settings.countdownSeconds) }
+    // Following on from an episode: no countdown, go as soon as the add-ons have answered (or after 4 s).
+    var impatient by remember(videoId) { mutableStateOf(false) }
+    LaunchedEffect(videoId) { if (screen.instant) { delay(4000); impatient = true } }
+    val counting = settings.autoStart && screen.autoPlay && best != null && (!vm.loading || (screen.instant && impatient)) && !vm.stopped
+    var remaining by remember(videoId) { mutableIntStateOf(if (screen.instant) 0 else settings.countdownSeconds) }
     LaunchedEffect(counting, remaining) {
         if (!counting) return@LaunchedEffect
         if (remaining <= 0) {

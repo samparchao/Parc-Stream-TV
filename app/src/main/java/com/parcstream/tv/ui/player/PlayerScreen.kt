@@ -140,7 +140,7 @@ fun PlayerScreen(screen: Screen.Player) {
         repo.markFinished(screen.meta, videoId, nextVideo?.id)
         if (nextVideo != null) {
             if (auto) unattendedEpisodes++
-            app.navigator.replace(Screen.Streams(screen.meta, nextVideo))
+            app.navigator.replace(Screen.Streams(screen.meta, nextVideo, instant = true))
         } else {
             app.navigator.back()
         }
@@ -526,11 +526,17 @@ fun PlayerScreen(screen: Screen.Player) {
                         repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(subtitles = null, subtitlesOff = true) }
                     } else {
                         controller.selectText(option.id)
-                        option.language?.let { lang -> repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(subtitles = lang, subtitlesOff = false) } }
+                        val lang = option.language ?: settings.language
+                        repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(subtitles = lang, subtitlesOff = false) }
                     }
                     menu = MenuKind.None
                 },
-                onExternal = { controller.useExternalSubtitle(it); menu = MenuKind.None },
+                onExternal = { sub ->
+                    controller.useExternalSubtitle(sub)
+                    val lang = iso3(sub.lang) ?: settings.language
+                    repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(subtitles = lang, subtitlesOff = false) }
+                    menu = MenuKind.None
+                },
                 onSpeed = { controller.changeSpeed(it); menu = MenuKind.None },
                 onSleep = { minutes -> sleepAt = if (minutes == 0) 0 else System.currentTimeMillis() + minutes * 60_000L; menu = MenuKind.None },
                 onClose = { menu = MenuKind.None },
