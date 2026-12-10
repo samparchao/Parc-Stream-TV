@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -337,6 +338,7 @@ fun PlayerScreen(screen: Screen.Player) {
                 }
                 when (e.key) {
                     Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> { controller.togglePlay(); overlay = true; true }
+                    Key.MediaNext, Key.MediaSkipForward -> { if (nextVideo != null) goNext(false); nextVideo != null }
                     Key.MediaPlay -> { controller.resume(); true }
                     Key.MediaPause -> { controller.pause(); overlay = true; true }
                     Key.DirectionLeft, Key.MediaRewind -> { controller.seekBy(-10_000); position = controller.position; overlay = true; true }
@@ -398,6 +400,15 @@ fun PlayerScreen(screen: Screen.Player) {
             }
         } else if (controller.buffering && message == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingDots() }
+        } else if (!controller.playing && message == null && menu == MenuKind.None && !askStill) {
+            // Paused: a clear pause symbol in the middle.
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(96.dp).background(Color(0x99000000), androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(2) { Box(Modifier.size(width = 12.dp, height = 38.dp).background(Color.White, RoundedCornerShape(3.dp))) }
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(overlay || !controller.playing, enter = fadeIn(), exit = fadeOut()) {
@@ -431,7 +442,7 @@ fun PlayerScreen(screen: Screen.Player) {
                         Text(clock(position), style = Type.small, color = Parc.TextMuted)
                         Text(if (dur > 0) "-" + clock(dur - position) else "", style = Type.small, color = Parc.TextMuted)
                     }
-                    Text("◀ 10 s   ▶ 30 s   OK play/pause   ▼ audio, subtitles & more", style = Type.small, color = Parc.TextDim)
+                    Text("◀ 10 s   ▶ 30 s   OK play/pause   ▼ next episode, audio, subtitles & more", style = Type.small, color = Parc.TextDim)
                 }
             }
         }
@@ -473,6 +484,8 @@ fun PlayerScreen(screen: Screen.Player) {
                 text = controller.textTracks.sortedBy { if (com.parcstream.tv.domain.Languages.trackIs(it.language, it.label, settings.language)) 0 else 1 },
                 externalLabels = controller.externalOptions.sortedBy { if (iso3(it.lang) == settings.language) 0 else 1 }.map { it.lang to it },
                 speed = controller.speed,
+                nextLabel = nextVideo?.let { v -> listOfNotNull(v.season?.let { "S$it" }, v.episode?.let { "E$it" }).joinToString(" · ") + " " + v.label },
+                onNext = { menu = MenuKind.None; goNext(false) },
                 audioDelayMs = controller.audioDelayMs,
                 subtitleDelayMs = controller.subtitleDelayMs,
                 audioDelayLive = controller.audioDelayLive,
@@ -548,6 +561,8 @@ private fun TrackMenu(
     text: List<TrackOption>,
     externalLabels: List<Pair<String, com.parcstream.tv.data.Subtitle>>,
     speed: Float,
+    nextLabel: String?,
+    onNext: () -> Unit,
     audioDelayMs: Int,
     subtitleDelayMs: Int,
     audioDelayLive: Boolean,
@@ -569,6 +584,10 @@ private fun TrackMenu(
                 for ((k, label) in listOf(MenuKind.Audio to "Audio", MenuKind.Subtitles to "Subtitles", MenuKind.Sync to "Sync", MenuKind.Speed to "Speed", MenuKind.Sleep to "Sleep")) {
                     ParcButton(label, { onKind(k) }, primary = k == kind)
                 }
+            }
+            if (nextLabel != null) {
+                Spacer(Modifier.height(10.dp))
+                ParcButton("Next episode  ▶  $nextLabel", onNext, Modifier.fillMaxWidth(), primary = true)
             }
             Spacer(Modifier.height(16.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
