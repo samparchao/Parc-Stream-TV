@@ -20,6 +20,7 @@ import androidx.tv.material3.Text
 import com.parcstream.tv.BuildConfig
 import com.parcstream.tv.data.Settings
 import com.parcstream.tv.player.DeviceCapabilities
+import com.parcstream.tv.player.StreamTools
 import com.parcstream.tv.ui.Screen
 import com.parcstream.tv.ui.app
 import com.parcstream.tv.ui.components.ParcButton
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 
 private val QUALITIES = listOf(720 to "720p", 1080 to "1080p", 2160 to "4K")
 private val COUNTDOWNS = listOf(3, 5, 8, 10)
+private val SUB_SIZES = listOf(80, 100, 130, 160)
 private val SPEEDS = listOf<Double?>(null, 5.0, 15.0, 30.0, 80.0)
 
 private fun speedLabel(mbps: Double?, measured: Double?) = when (mbps) {
@@ -64,6 +66,8 @@ fun SettingsScreen() {
     val passthrough = remember { DeviceCapabilities.passthroughFormats(app.context) }
     val hdr = remember { DeviceCapabilities.hdrTypes(app.context) }
     var addonMessage by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var measured by remember { mutableStateOf(repo.prefs.measuredMbps) }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.Settings, onOpen = app.navigator::open)
@@ -107,7 +111,23 @@ fun SettingsScreen() {
                     "Your internet speed",
                     onClick = { change { it.copy(connectionMbps = SPEEDS.next(it.connectionMbps)) } },
                     description = "Files too big for this speed move down the list, so playback doesn't stop to buffer.",
-                    value = speedLabel(settings.connectionMbps, repo.prefs.measuredMbps),
+                    value = speedLabel(settings.connectionMbps, measured),
+                )
+            }
+            item {
+                SettingRow(
+                    if (testing) "Testing…" else "Test my connection now",
+                    onClick = {
+                        if (!testing) {
+                            testing = true
+                            scope.launch {
+                                val mbps = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { StreamTools.speedTest() }
+                                if (mbps != null) { repo.prefs.measuredMbps = mbps; measured = mbps }
+                                testing = false
+                            }
+                        }
+                    },
+                    description = "Downloads for a few seconds to measure the real speed. Playback also keeps it up to date.",
                 )
             }
             item {
@@ -173,6 +193,44 @@ fun SettingsScreen() {
             }
             item {
                 SettingRow(
+                    "Skip intro and next episode prompts",
+                    onClick = { change { it.copy(skipPrompts = !it.skipPrompts) } },
+                    description = "Shows “Skip intro” and “Next episode” like a streaming service, from SkipDB and what you skip yourself.",
+                    checked = settings.skipPrompts,
+                )
+            }
+            if (settings.skipPrompts) item {
+                SettingRow(
+                    "Skip intros automatically",
+                    onClick = { change { it.copy(autoSkipIntro = !it.autoSkipIntro) } },
+                    checked = settings.autoSkipIntro,
+                )
+            }
+            item {
+                SettingRow(
+                    "Get the next episode ready",
+                    onClick = { change { it.copy(preloadNext = !it.preloadNext) } },
+                    description = "Near the end, downloads the start of the next episode so it begins instantly.",
+                    checked = settings.preloadNext,
+                )
+            }
+            item {
+                SettingRow(
+                    "Trailer behind the hero",
+                    onClick = { change { it.copy(trailerPreview = !it.trailerPreview) } },
+                    description = "After a few seconds on a title at the top of Home, its trailer plays silently. Turn off for the smoothest scrolling on older sticks.",
+                    checked = settings.trailerPreview,
+                )
+            }
+            item {
+                SettingRow(
+                    "Subtitle size",
+                    onClick = { change { it.copy(subtitleSize = SUB_SIZES.next(it.subtitleSize)) } },
+                    value = "${settings.subtitleSize}%",
+                )
+            }
+            item {
+                SettingRow(
                     "Ask “Are you still watching?”",
                     onClick = { change { it.copy(stillWatching = !it.stillWatching) } },
                     description = "After three episodes in a row without touching the remote, pauses and asks.",
@@ -181,6 +239,7 @@ fun SettingsScreen() {
             }
             item {
                 Section("Your add-ons")
+                SettingRow("Manage add-ons", onClick = { app.navigator.open(Screen.Addons) }, description = "Reorder, add by link or remove.")
                 if (addons.isEmpty()) Text("Loading…", style = Type.body, color = Parc.TextMuted)
             }
             addons.forEach { addon ->

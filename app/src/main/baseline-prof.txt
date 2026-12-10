@@ -1,0 +1,14 @@
+# Baseline profile: compile the app's own code and the Compose/TV/Coil code it leans on
+# ahead of time, so the first launch and the first scrolls don't run interpreted.
+HSPLcom/parcstream/tv/**->**(**)**
+Lcom/parcstream/tv/**;
+HSPLandroidx/compose/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/tv/**->**(**)**
+Landroidx/tv/**;
+HSPLcoil/**->**(**)**
+Lcoil/**;
+HSPLokhttp3/**->**(**)**
+Lokhttp3/**;
+HSPLandroidx/media3/exoplayer/**->**(**)**
+Landroidx/media3/exoplayer/**;

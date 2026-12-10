@@ -16,12 +16,38 @@ import kotlin.coroutines.resumeWithException
 class HttpException(val code: Int, message: String) : IOException(message)
 
 object Http {
-    val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    /** Where the response cache lives; set once at startup, before the first request. */
+    @Volatile var cacheDir: java.io.File? = null
+
+    private val isAddonData = Regex("/(catalog|meta)/")
+
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 48; maxRequestsPerHost = 12 })
+            .apply { cacheDir?.let { cache(okhttp3.Cache(java.io.File(it, "http"), 30L * 1024 * 1024)) } }
+            // Add-on catalogs and details barely change: serve repeats from disk for 10 minutes.
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                if (chain.request().method == "GET" && response.isSuccessful && isAddonData.containsMatchIn(chain.request().url.encodedPath)) {
+                    response.newBuilder().removeHeader("Pragma").header("Cache-Control", "public, max-age=600").build()
+                } else response
+            }
+            // With no connection, a week-old catalog beats an empty row.
+            .addInterceptor { chain ->
+                try {
+                    chain.proceed(chain.request())
+                } catch (e: IOException) {
+                    val request = chain.request()
+                    if (request.method != "GET" || !isAddonData.containsMatchIn(request.url.encodedPath)) throw e
+                    chain.proceed(request.newBuilder().cacheControl(okhttp3.CacheControl.Builder().maxStale(7, TimeUnit.DAYS).onlyIfCached().build()).build())
+                }
+            }
+            .build()
+    }
 
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 

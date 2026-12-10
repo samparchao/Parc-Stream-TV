@@ -52,7 +52,14 @@ import com.parcstream.tv.ui.theme.Type
  * at the bottom, cross-fading when the focused title changes.
  */
 @Composable
-fun HeroBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp = 360.dp, startFraction: Float = 0.22f) {
+fun HeroBackdrop(
+    imageUrl: String?,
+    modifier: Modifier = Modifier,
+    height: Dp = 360.dp,
+    startFraction: Float = 0.22f,
+    /** Drawn over the artwork but under the fades, e.g. the trailer. */
+    overlay: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
+) {
     BoxWithConstraints(modifier.fillMaxWidth().height(height)) {
         val left = maxWidth * startFraction
         Box(Modifier.padding(start = left).fillMaxSize().clipToBounds()) {
@@ -79,6 +86,7 @@ fun HeroBackdrop(imageUrl: String?, modifier: Modifier = Modifier, height: Dp = 
                     )
                 }
             }
+            overlay?.invoke(this)
             // Fade into the background on the left and at the bottom.
             Box(
                 Modifier.fillMaxHeight().width(this@BoxWithConstraints.maxWidth * 0.4f)

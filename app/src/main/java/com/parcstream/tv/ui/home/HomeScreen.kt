@@ -45,10 +45,15 @@ import com.parcstream.tv.ui.components.TopBar
 import com.parcstream.tv.ui.components.episodeLabel
 import com.parcstream.tv.ui.components.qualityBadge
 import com.parcstream.tv.ui.components.Art
+import com.parcstream.tv.ui.components.TrailerPreview
+import androidx.compose.ui.graphics.graphicsLayer
+import com.parcstream.tv.domain.UpNext
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 
 sealed class HomeRow(val key: String) {
     data object Continue : HomeRow("continue")
+    data class UpNext(val items: List<Pair<LibraryItem, Video>>) : HomeRow("upnext")
     data class Because(val seed: LibraryItem) : HomeRow("because:${seed.id}")
     data class Catalog(val addon: Addon, val catalog: ManifestCatalog) :
         HomeRow("cat:${addon.transportUrl}:${catalog.type}:${catalog.id}")
@@ -91,9 +96,30 @@ fun HomeScreen() {
         library.filter { it.id.startsWith("tt") && (it.type == "movie" || it.type == "series") && it.state.lastWatched != null }
             .maxByOrNull { it.state.lastWatched ?: "" }
     }
-    val rows = remember(addons, continueWatching.isNotEmpty(), seed?.id) {
+    // Shows you follow with a new episode out since the last one you watched.
+    val followed = remember(library, continueWatching) {
+        library.filter { it.type == "series" && it.inLibrary && it.state.lastWatched != null && continueWatching.none { c -> c.id == it.id } }
+            .sortedByDescending { it.state.lastWatched ?: "" }.take(12)
+    }
+    val upNext by produceState<List<Pair<LibraryItem, Video>>>(emptyList(), followed, addons) {
+        value = emptyList()
+        val found = mutableListOf<Pair<LibraryItem, Video>>()
+        followed.chunked(4).forEach { batch ->
+            kotlinx.coroutines.coroutineScope {
+                batch.map { item ->
+                    async {
+                        val meta = runCatching { repo.catalogs.meta(addons, "series", item.id) }.getOrNull() ?: return@async null
+                        UpNext.find(meta, item)?.let { item to it }
+                    }
+                }.forEach { deferred -> deferred.await()?.let { found += it } }
+            }
+            value = found.sortedByDescending { it.second.released ?: "" }
+        }
+    }
+    val rows = remember(addons, continueWatching.isNotEmpty(), seed?.id, upNext) {
         buildList {
             if (continueWatching.isNotEmpty()) add(HomeRow.Continue)
+            if (upNext.isNotEmpty()) add(HomeRow.UpNext(upNext))
             if (seed != null) add(HomeRow.Because(seed))
             addons.forEach { addon ->
                 addon.manifest.catalogs.filter { it.isBoardCatalog && (it.type == "movie" || it.type == "series") }
@@ -133,7 +159,33 @@ fun HomeScreen() {
 
     Box(Modifier.fillMaxSize()) {
         val shown = heroMeta
-        HeroBackdrop(shown?.let { Art.backdrop(it.id, it.background) }, height = 360.dp)
+        // After a few seconds on a title, its trailer plays silently behind the hero.
+        val ytId = shown?.trailerStreams?.firstNotNullOfOrNull { it.ytId }
+        var trailer by remember { mutableStateOf<String?>(null) }
+        var trailerShown by remember { mutableStateOf(false) }
+        var trailerLoaded by remember { mutableStateOf(false) }
+        LaunchedEffect(trailerLoaded) { if (trailerLoaded) { delay(1800); trailerShown = true } }
+        LaunchedEffect(ytId, focusedRow, settings.trailerPreview) {
+            trailer = null
+            trailerShown = false
+            trailerLoaded = false
+            if (ytId != null && settings.trailerPreview && focusedRow == 0) {
+                delay(4000)
+                trailer = ytId
+            }
+        }
+        val trailerAlpha by androidx.compose.animation.core.animateFloatAsState(if (trailerShown) 1f else 0f, androidx.compose.animation.core.tween(700), label = "trailer")
+        HeroBackdrop(shown?.let { Art.backdrop(it.id, it.background) }, height = 360.dp, overlay = {
+            trailer?.let { id ->
+                androidx.compose.runtime.key(id) {
+                    TrailerPreview(
+                        ytId = id,
+                        onLoaded = { trailerLoaded = true },
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = trailerAlpha },
+                    )
+                }
+            }
+        })
         Column(Modifier.fillMaxSize()) {
             TopBar(Screen.Home, onOpen = app.navigator::open)
             if (shown != null) {
@@ -187,6 +239,28 @@ fun HomeScreen() {
                                     },
                                 )
                               }
+                            }
+                            is HomeRow.UpNext -> {
+                                var upFocus by remember { mutableStateOf<String?>(null) }
+                                CardRow(
+                                    title = "Up next",
+                                    items = row.items,
+                                    key = { it.first.id },
+                                    modifier = Modifier.onFocusChanged { if (!it.hasFocus) upFocus = null }.padding(bottom = 16.dp),
+                                ) { (item, video) ->
+                                    ContinueCard(
+                                        item = item.copy(state = item.state.copy(videoId = video.id, timeOffset = 0, duration = 0)),
+                                        onClick = { app.navigator.open(Screen.Streams(item.toPreview(), video)) },
+                                        modifier = Modifier.restorable(item.id, item == row.items.first().first),
+                                        badge = "New episode",
+                                        dim = upFocus != null && upFocus != item.id,
+                                        onFocus = {
+                                            onRowFocus()
+                                            upFocus = item.id
+                                            heroTarget = HeroState(item.toPreview(), "New episode · S${video.season} · E${video.episode}")
+                                        },
+                                    )
+                                }
                             }
                             is HomeRow.Because -> BecauseRow(row.seed, index, onRowFocus, { heroTarget = it }) { meta, first ->
                                 Modifier.restorable(meta.id, first)

@@ -17,6 +17,7 @@ class ParcApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        Http.cacheDir = cacheDir
         val prefs = Prefs(this)
         repository = Repository(this, prefs)
         updater = com.parcstream.tv.update.Updater(this, prefs)

@@ -48,6 +48,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.tv.material3.Text
 import com.parcstream.tv.data.Meta
+import androidx.compose.runtime.produceState
+import com.parcstream.tv.domain.IntroOutro
+import com.parcstream.tv.domain.SkipSegments
+import com.parcstream.tv.domain.StreamRanking
+import com.parcstream.tv.player.DeviceCapabilities
+import com.parcstream.tv.player.NextEpisode
+import com.parcstream.tv.player.StreamTools
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.parcstream.tv.player.PlayerController
 import com.parcstream.tv.player.TrackOption
 import com.parcstream.tv.player.iso3
@@ -124,6 +133,7 @@ fun PlayerScreen(screen: Screen.Player) {
     }
 
     fun goNext(auto: Boolean) {
+        if (!auto && type == "series") holder[0]?.let { SkipSegments.learnCreditsExit(repo.prefs, screen.meta.id, it.position, it.durationMs) }
         finishing = true
         repo.markFinished(screen.meta, videoId, nextVideo?.id)
         if (nextVideo != null) {
@@ -143,6 +153,10 @@ fun PlayerScreen(screen: Screen.Player) {
             startMs = screen.startMs,
             onBackup = { toast = "That stream was struggling, so we switched to a backup." },
             onFatal = { message = it },
+            onThroughput = { mbps -> repo.prefs.measuredMbps = mbps },
+            onUserSeek = { from, to ->
+                if (type == "series" && screen.meta.id.startsWith("tt")) SkipSegments.learnSeek(repo.prefs, screen.meta.id, from, to)
+            },
             onEnded = {
                 if (settings.bingeWatching && nextVideo != null) {
                     if (settings.stillWatching && unattendedEpisodes >= 3) {
@@ -173,15 +187,57 @@ fun PlayerScreen(screen: Screen.Player) {
         onDispose { controller.trackListener = null }
     }
 
+    // The file's OpenSubtitles hash, so add-ons return subtitles timed for this exact release.
+    val fileParams by produceState(screen.stream.behaviorHints?.filename?.let { mapOf("filename" to it) }.orEmpty(), screen.stream.url) {
+        val url = screen.stream.url ?: return@produceState
+        val info = withContext(Dispatchers.IO) { StreamTools.fileInfo(url, screen.stream.behaviorHints?.proxyHeaders?.request.orEmpty()) } ?: return@produceState
+        value = buildMap {
+            put("videoHash", info.hash)
+            put("videoSize", info.size.toString())
+            (info.filename ?: screen.stream.behaviorHints?.filename)?.let { put("filename", it) }
+        }
+    }
+
     // Add-on subtitles (e.g. OpenSubtitles) next to the ones inside the file.
-    LaunchedEffect(videoId, addons) {
+    LaunchedEffect(videoId, addons, fileParams) {
         val found = addons.filter { it.manifest.provides("subtitles", type, videoId) }.flatMap { addon ->
-            runCatching {
-                val hash = screen.stream.behaviorHints?.filename?.let { mapOf("filename" to it) }.orEmpty()
-                repo.addonClient.subtitles(addon, type, videoId, hash)
-            }.getOrDefault(emptyList())
+            runCatching { repo.addonClient.subtitles(addon, type, videoId, fileParams) }.getOrDefault(emptyList())
         }
         controller.setExternalSubtitles(found)
+    }
+
+    // Where the intro and the credits are: SkipDB, then what this TV has learned about the show.
+    var segments by remember { mutableStateOf<IntroOutro?>(null) }
+    val season = screen.video?.season
+    val episode = screen.video?.episode
+    LaunchedEffect(videoId, controller.durationMs > 0) {
+        if (type != "series" || season == null || episode == null || !screen.meta.id.startsWith("tt")) return@LaunchedEffect
+        val dur = controller.durationMs.takeIf { it > 0 }
+        val db = SkipSegments.fetchSkipDb(screen.meta.id, season, episode, dur)
+        segments = SkipSegments.merge(db, SkipSegments.fromLearned(repo.prefs.learned(screen.meta.id), dur))
+    }
+    val intro = segments?.intro
+    val skipIntroVisible = settings.skipPrompts && intro != null && menu == MenuKind.None && message == null && !askStill &&
+        position >= intro.from - 1000 && position < intro.to - 1500
+    var autoSkipped by remember(videoId) { mutableStateOf(false) }
+    LaunchedEffect(skipIntroVisible) {
+        if (skipIntroVisible && settings.autoSkipIntro && !autoSkipped && intro != null) {
+            autoSkipped = true
+            controller.seekTo(intro.to)
+        }
+    }
+
+    // Fetch the start of the next episode ahead of time so it starts instantly.
+    var preloaded by remember(videoId) { mutableStateOf(false) }
+    val wantPreload = settings.preloadNext && settings.bingeWatching && nextVideo != null && !preloaded &&
+        NextEpisode.shouldPreload(position, controller.durationMs)
+    LaunchedEffect(wantPreload) {
+        if (!wantPreload || nextVideo == null) return@LaunchedEffect
+        preloaded = true
+        val runtime = StreamRanking.parseRuntime(meta?.runtime ?: screen.meta.runtime)
+        val displayHdr = DeviceCapabilities.hdrTypes(activity)
+        NextEpisode.pick(repo, addons, type, nextVideo, settings, controller.currentStream, runtime, screen.meta.id, displayHdr)
+            ?.let { controller.preload(it) }
     }
 
     // Progress every 10 s, position for the seek bar, overlay auto-hide, sleep timer, up-next.
@@ -200,7 +256,9 @@ fun PlayerScreen(screen: Screen.Player) {
                 app.navigator.back()
             }
             val dur = controller.durationMs
-            upNextSeconds = if (settings.bingeWatching && nextVideo != null && dur > 120_000 && dur - position in 1..45_000) ((dur - position) / 1000).toInt() else -1
+            val outro = segments?.outro
+            val inCredits = if (outro != null && settings.skipPrompts) position >= outro && dur - position > 0 else dur - position in 1..45_000
+            upNextSeconds = if (settings.bingeWatching && nextVideo != null && dur > 120_000 && inCredits) ((dur - position) / 1000).toInt() else -1
         }
     }
 
@@ -220,6 +278,7 @@ fun PlayerScreen(screen: Screen.Player) {
     }
 
     fun exit() {
+        if (type == "series") SkipSegments.learnCreditsExit(repo.prefs, screen.meta.id, controller.position, controller.durationMs)
         save(true)
         finishing = true
         app.navigator.back()
@@ -244,6 +303,10 @@ fun PlayerScreen(screen: Screen.Player) {
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown || menu != MenuKind.None || askStill || message != null) return@onPreviewKeyEvent false
                 poke()
+                if (skipIntroVisible && intro != null && (e.key == Key.DirectionCenter || e.key == Key.Enter)) {
+                    controller.seekTo(intro.to)
+                    return@onPreviewKeyEvent true
+                }
                 when (e.key) {
                     Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> { controller.togglePlay(); overlay = true; true }
                     Key.MediaPlay -> { controller.resume(); true }
@@ -271,7 +334,7 @@ fun PlayerScreen(screen: Screen.Player) {
             factory = { ctx ->
                 androidx.media3.ui.SubtitleView(ctx).apply {
                     setUserDefaultStyle()
-                    setUserDefaultTextSize()
+                    setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleSize / 100f)
                     controller.exo.addListener(object : androidx.media3.common.Player.Listener {
                         override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) { setCues(cueGroup.cues) }
                     })
@@ -322,6 +385,18 @@ fun PlayerScreen(screen: Screen.Player) {
         toast?.let {
             Box(Modifier.align(Alignment.TopEnd).padding(32.dp).background(Parc.Surface, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(it, style = Type.bodyStrong, color = Parc.Text)
+            }
+        }
+
+        if (skipIntroVisible) {
+            Row(
+                Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (overlay) 150.dp else 56.dp)
+                    .background(Color(0xCC000000), RoundedCornerShape(10.dp)).padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Skip intro", style = Type.button, color = Parc.Text)
+                Spacer(Modifier.width(10.dp))
+                Text("press OK", style = Type.small, color = Parc.TextMuted)
             }
         }
 

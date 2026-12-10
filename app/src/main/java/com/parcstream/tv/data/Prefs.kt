@@ -27,6 +27,15 @@ data class Settings(
     val checkUpdates: Boolean = true,
     /** ISO 639-2 code such as "eng"; null = subtitles off unless the show remembers one. */
     val subtitleLanguage: String? = null,
+    /** Subtitle text size in percent. */
+    val subtitleSize: Int = 100,
+    /** Netflix-style "Skip intro" and "Next episode" prompts. */
+    val skipPrompts: Boolean = true,
+    val autoSkipIntro: Boolean = false,
+    /** Fetch the start of the next episode ahead of time. */
+    val preloadNext: Boolean = true,
+    /** Silent trailer behind the hero after a few seconds. */
+    val trailerPreview: Boolean = true,
 )
 
 /** The audio and subtitle languages picked for a show, so the next episode starts the same way. */
@@ -88,6 +97,21 @@ class Prefs(context: Context) {
 
     fun setLastStreamKey(showId: String, key: String?) {
         prefs.edit().apply { if (key == null) remove("lastStream:$showId") else putString("lastStream:$showId", key) }.apply()
+    }
+
+    /** Intro and credits timings learned on this TV, per show. */
+    private val learnedSerializer = MapSerializer(String.serializer(), com.parcstream.tv.domain.Learned.serializer())
+    private var learnedCache: MutableMap<String, com.parcstream.tv.domain.Learned>? = null
+
+    private fun learnedAll() = learnedCache ?: read("skipLearned", { StremioJson.decodeFromString(learnedSerializer, it).toMutableMap() }, mutableMapOf<String, com.parcstream.tv.domain.Learned>()).also { learnedCache = it }
+
+    fun learned(showId: String): com.parcstream.tv.domain.Learned? = learnedAll()[showId]
+
+    fun updateLearned(showId: String, change: (com.parcstream.tv.domain.Learned) -> com.parcstream.tv.domain.Learned) {
+        val all = learnedAll()
+        all[showId] = change(all[showId] ?: com.parcstream.tv.domain.Learned())
+        while (all.size > 200) all.remove(all.keys.first())
+        prefs.edit().putString("skipLearned", StremioJson.encodeToString(learnedSerializer, all)).apply()
     }
 
     var lastUpdateCheck: Long

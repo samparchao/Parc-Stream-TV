@@ -75,6 +75,15 @@ class StremioApi(
         }
     }
 
+    /** Replaces the account's add-on list (order matters: earlier add-ons are asked first). */
+    suspend fun setAddons(authKey: String, addons: List<Addon>) {
+        call("addonCollectionSet", buildJsonObject {
+            put("type", "AddonCollectionSet")
+            put("authKey", authKey)
+            put("addons", StremioJson.encodeToJsonElement(ListSerializer(Addon.serializer()), addons))
+        })
+    }
+
     suspend fun library(authKey: String): List<LibraryItem> {
         val result = call("datastoreGet", buildJsonObject {
             put("authKey", authKey)

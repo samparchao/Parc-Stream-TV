@@ -28,8 +28,11 @@ class MainActivity : ComponentActivity() {
         val navigator = Navigator(if (signedIn) Screen.Home else Screen.Login)
         val model = AppModel(this, parc.repository, navigator, parc.updater)
         setContent { ParcTheme { CompositionLocalProvider(LocalApp provides model) { ParcRoot() } } }
-        parc.repository.refreshInBackground()
-        parc.updater.checkOnStartup()
+        // Let the first frame draw from the cache before any network work starts.
+        window.decorView.postDelayed({
+            parc.repository.refreshInBackground()
+            parc.updater.checkOnStartup()
+        }, 1200)
     }
 }
 
@@ -60,6 +63,7 @@ private fun ParcRoot() {
             Screen.MyList -> com.parcstream.tv.ui.browse.MyListScreen()
             Screen.Search -> com.parcstream.tv.ui.browse.SearchScreen()
             Screen.Settings -> com.parcstream.tv.ui.settings.SettingsScreen()
+            Screen.Addons -> com.parcstream.tv.ui.addons.AddonsScreen()
             Screen.Login -> com.parcstream.tv.ui.login.LoginScreen(onDone = { nav.open(Screen.Home) })
             is Screen.Details -> com.parcstream.tv.ui.details.DetailsScreen(screen)
             is Screen.Streams -> com.parcstream.tv.ui.streams.StreamsScreen(screen)

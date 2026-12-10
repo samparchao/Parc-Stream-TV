@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -157,11 +158,13 @@ fun ContinueCard(
         border = ClickableSurfaceDefaults.border(focusedBorder = FocusBorder),
         glow = ClickableSurfaceDefaults.glow(),
     ) {
+        // A fixed size, so the image isn't re-requested on every frame while the card widens.
         AsyncImage(
-            model = Art.wide(item.id, item.poster),
+            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(Art.wide(item.id, item.poster)).size(480, 210).build(),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.requiredSize(240.dp, 105.dp),
         )
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))))
         if (badge != null) Badge(badge, Modifier.align(Alignment.TopStart).padding(7.dp), accent = true)

@@ -16,6 +16,7 @@ sealed class Screen(val key: String) {
     data object Search : Screen("search")
     data object Settings : Screen("settings")
     data object Login : Screen("login")
+    data object Addons : Screen("addons")
     data class Details(val meta: MetaPreview) : Screen("details:${meta.id}")
 
     /** Choosing a stream for a movie (video id = meta id) or an episode. */

@@ -138,6 +138,50 @@ class Repository(
         refresh()
     }
 
+    private fun manifestUrlOf(link: String): String {
+        val clean = link.trim().replace(Regex("^stremio://"), "https://")
+        return if (clean.endsWith("/manifest.json")) clean else clean.trimEnd('/') + "/manifest.json"
+    }
+
+    private fun publishAddons(list: List<Addon>) {
+        _addons.value = list
+        writeCache("addons.json", ListSerializer(Addon.serializer()), list)
+    }
+
+    /** Installs an add-on from its link, on the account when signed in, else on this TV. */
+    suspend fun installAddon(link: String) {
+        val session = _session.value
+        if (session == null) { addGuestAddon(link); return }
+        val url = manifestUrlOf(link)
+        val addon = Addon(url, addonClient.manifest(url))
+        val next = _addons.value.filterNot { it.transportUrl == url } + addon
+        api.setAddons(session.authKey, next)
+        publishAddons(next)
+    }
+
+    /** Removes an add-on (protected built-ins stay). */
+    suspend fun uninstallAddon(addon: Addon) {
+        if (addon.flags.protected) return
+        val session = _session.value
+        if (session == null) { removeGuestAddon(addon.transportUrl); return }
+        val next = _addons.value.filterNot { it.transportUrl == addon.transportUrl }
+        api.setAddons(session.authKey, next)
+        publishAddons(next)
+    }
+
+    /** Moves an add-on up (-1) or down (+1): earlier add-ons are asked first and shown first. */
+    suspend fun moveAddon(addon: Addon, delta: Int) {
+        val list = _addons.value.toMutableList()
+        val from = list.indexOfFirst { it.transportUrl == addon.transportUrl }
+        val to = from + delta
+        if (from < 0 || to !in list.indices) return
+        list.add(to, list.removeAt(from))
+        val session = _session.value
+        if (session != null) api.setAddons(session.authKey, list)
+        else prefs.guestAddonUrls = list.map { it.transportUrl }.filter { it != CINEMETA_URL }
+        publishAddons(list)
+    }
+
     fun removeGuestAddon(url: String) {
         prefs.guestAddonUrls = prefs.guestAddonUrls - url
         _addons.value = _addons.value.filterNot { it.transportUrl == url }

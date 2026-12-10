@@ -20,7 +20,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,7 +27,6 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.parcstream.tv.data.Http
 import com.parcstream.tv.data.Settings
 import com.parcstream.tv.data.Stream
 import com.parcstream.tv.data.Subtitle
@@ -69,9 +67,16 @@ class PlayerController(
     private val onBackup: () -> Unit,
     private val onFatal: (String) -> Unit,
     private val onEnded: () -> Unit,
+    private val onThroughput: (Double) -> Unit = {},
+    private val onUserSeek: (from: Long, to: Long) -> Unit = { _, _ -> },
 ) : Player.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
+    private val meter = StreamTools.ThroughputMeter()
+    private var reportedMbps: Double? = null
+    private val background = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var preloadUrl: String? = null
+    private var preloadWriter: androidx.media3.datasource.cache.CacheWriter? = null
     val exo: ExoPlayer
 
     var buffering by mutableStateOf(true)
@@ -106,6 +111,7 @@ class PlayerController(
     private val watchdog = object : Runnable {
         override fun run() {
             checkHealth()
+            meter.mbps?.let { if (it != reportedMbps) { reportedMbps = it; onThroughput(it) } }
             handler.postDelayed(this, 1000)
         }
     }
@@ -133,7 +139,8 @@ class PlayerController(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        val dataSource = OkHttpDataSource.Factory(Http.client).setUserAgent("ParcStream/1.0")
+        // Disk-cached source with the add-on's request headers; the meter learns how fast this connection is.
+        val dataSource = StreamTools.cachedFactory(activity, initial.behaviorHints?.proxyHeaders?.request.orEmpty(), meter)
         exo = ExoPlayer.Builder(activity, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(loadControl)
@@ -339,6 +346,13 @@ class PlayerController(
     fun resume() { exo.playWhenReady = true }
 
     fun seekBy(deltaMs: Long) {
+        val before = exo.currentPosition
+        seekByInternal(deltaMs)
+        onUserSeek(before, exo.currentPosition)
+    }
+
+    /** Seeks without counting as the viewer skipping something (used by Skip intro). */
+    fun seekByInternal(deltaMs: Long) {
         val target = exo.currentPosition + deltaMs
         val max = if (exo.duration != C.TIME_UNSET) exo.duration - 1000 else Long.MAX_VALUE
         exo.seekTo(target.coerceIn(0, max.coerceAtLeast(0)))
@@ -386,7 +400,28 @@ class PlayerController(
         load(current, exo.currentPosition, subtitle)
     }
 
+    /** Downloads the first part of another stream into the disk cache so it starts instantly later. */
+    fun preload(stream: Stream) {
+        val url = stream.url ?: return
+        if (url == preloadUrl) return
+        cancelPreload()
+        val source = StreamTools.cachedFactory(activity, stream.behaviorHints?.proxyHeaders?.request.orEmpty(), null).createDataSource()
+        val spec = androidx.media3.datasource.DataSpec.Builder().setUri(url).setPosition(0).setLength(StreamTools.PRELOAD_BYTES).build()
+        val writer = androidx.media3.datasource.cache.CacheWriter(source, spec, null, null)
+        preloadUrl = url
+        preloadWriter = writer
+        background.execute { runCatching { writer.cache() } }
+    }
+
+    private fun cancelPreload() {
+        preloadWriter?.cancel()
+        preloadWriter = null
+        preloadUrl = null
+    }
+
     fun release() {
+        cancelPreload()
+        background.shutdown()
         handler.removeCallbacksAndMessages(null)
         exo.removeListener(this)
         exo.release()
