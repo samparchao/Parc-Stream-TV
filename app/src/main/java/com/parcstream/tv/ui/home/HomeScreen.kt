@@ -89,16 +89,18 @@ fun HomeScreen() {
     val library by repo.library.collectAsState()
     val settings by repo.prefs.settings.collectAsState()
 
-    val continueWatching = remember(library) {
-        library.filter { it.inContinueWatching && !it.watched }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }.take(20)
+    val seenIds by repo.seen.collectAsState()
+    val overrides by repo.prefs.overrides.collectAsState()
+    val continueWatching = remember(library, seenIds, overrides) {
+        library.filter { repo.showsInContinue(it) }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }.take(20)
     }
     val seed = remember(library) {
         library.filter { it.id.startsWith("tt") && (it.type == "movie" || it.type == "series") && it.state.lastWatched != null }
             .maxByOrNull { it.state.lastWatched ?: "" }
     }
     // Shows you follow with a new episode out since the last one you watched.
-    val followed = remember(library, continueWatching) {
-        library.filter { it.type == "series" && it.inLibrary && it.state.lastWatched != null && continueWatching.none { c -> c.id == it.id } }
+    val followed = remember(library, continueWatching, overrides) {
+        library.filter { it.type == "series" && it.inLibrary && overrides.dismissed[it.id]?.let { gone -> (it.state.lastWatched ?: "") > gone } != false && it.state.lastWatched != null && continueWatching.none { c -> c.id == it.id } }
             .sortedByDescending { it.state.lastWatched ?: "" }.take(12)
     }
     val upNext by produceState<List<Pair<LibraryItem, Video>>>(emptyList(), followed, addons) {
@@ -299,7 +301,7 @@ private fun CatalogRow(
     val title = rowTitle(row)
     val library by app.repository.library.collectAsState()
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
-    val watchedIds = remember(library) { library.filter { it.watched }.map { it.id }.toSet() }
+    val watchedIds by app.repository.seen.collectAsState()
     CardRow(title = title, items = list.take(30), key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
         PosterCard(
             meta = meta,

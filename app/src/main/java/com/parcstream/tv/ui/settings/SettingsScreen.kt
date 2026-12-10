@@ -121,6 +121,14 @@ fun SettingsScreen() {
         ) {
             if (category == Category.Account) {
             item {
+                SettingRow(
+                    "Profile: ${app.parc.profiles.active.name}",
+                    onClick = { app.navigator.open(Screen.Profiles) },
+                    description = "Switch, add or manage who's watching. Each profile has its own settings and remembered tracks.",
+                    value = "Switch",
+                )
+            }
+            item {
                 if (session == null) {
                     SettingRow("Sign in", onClick = { app.navigator.open(Screen.Login) }, description = "Brings your Stremio add-ons, debrid settings and Continue watching.")
                 } else {

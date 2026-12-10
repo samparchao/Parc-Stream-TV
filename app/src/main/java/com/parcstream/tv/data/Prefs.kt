@@ -42,10 +42,46 @@ data class Settings(
 
 /** The audio and subtitle languages picked for a show, so the next episode starts the same way. */
 @Serializable
-data class ShowTracks(val audio: String? = null, val subtitles: String? = null, val subtitlesOff: Boolean = false)
+data class ShowTracks(
+    val audio: String? = null,
+    val subtitles: String? = null,
+    val subtitlesOff: Boolean = false,
+    /** Positive = sound later. */
+    val audioDelayMs: Int = 0,
+    /** Positive = subtitles later. */
+    val subtitleDelayMs: Int = 0,
+)
 
-class Prefs(context: Context) {
-    private val prefs: SharedPreferences = context.getSharedPreferences("parc", Context.MODE_PRIVATE)
+/**
+ * What this profile has set by hand, kept on this TV: watched marks the add-on library can't hold
+ * (episodes, whole shows) and titles taken off Continue watching.
+ */
+@Serializable
+data class Overrides(
+    val watchedVideos: Set<String> = emptySet(),
+    val unwatchedVideos: Set<String> = emptySet(),
+    val watchedTitles: Set<String> = emptySet(),
+    val unwatchedTitles: Set<String> = emptySet(),
+    /** Title id to the "last watched" stamp when it was removed; it comes back once watched again. */
+    val dismissed: Map<String, String> = emptyMap(),
+)
+
+/** [name] is the storage file; each profile has its own. */
+class Prefs(context: Context, name: String = "parc") {
+    private val prefs: SharedPreferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+    private val _overrides = MutableStateFlow(read("overrides", { StremioJson.decodeFromString(Overrides.serializer(), it) }, Overrides()))
+    val overrides: StateFlow<Overrides> = _overrides.asStateFlow()
+
+    fun updateOverrides(change: (Overrides) -> Overrides) {
+        val next = change(_overrides.value)
+        _overrides.value = next
+        prefs.edit().putString("overrides", StremioJson.encodeToString(Overrides.serializer(), next)).apply()
+    }
+
+    var recentSearches: List<String>
+        get() = read("recentSearches", { StremioJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(String.serializer()), it) }, emptyList())
+        set(value) = prefs.edit().putString("recentSearches", StremioJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(String.serializer()), value)).apply()
 
     private fun <T> read(key: String, decode: (String) -> T, fallback: T): T =
         prefs.getString(key, null)?.let { runCatching { decode(it) }.getOrNull() } ?: fallback

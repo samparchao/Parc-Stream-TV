@@ -32,7 +32,7 @@ import com.parcstream.tv.ui.Screen
 import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 
-private val TABS = listOf(Screen.Home to "Home", Screen.Movies to "Movies", Screen.Series to "Series", Screen.MyList to "My List")
+private val TABS = listOf(Screen.Home to "Home", Screen.Movies to "Movies", Screen.Series to "Series", Screen.NewThisWeek to "New", Screen.MyList to "My List")
 
 /** Logo, text tabs with an amber underline on the current one, search and settings on the right. */
 @Composable

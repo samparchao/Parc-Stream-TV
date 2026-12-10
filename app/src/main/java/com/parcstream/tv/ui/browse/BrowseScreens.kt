@@ -106,7 +106,7 @@ fun BrowseScreen(screen: Screen, type: String) {
         value = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
     }
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
-    val watchedIds = remember(library) { library.filter { it.watched }.map { it.id }.toSet() }
+    val watchedIds by repo.seen.collectAsState()
     var showGrid by rememberSaveable(type) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = showGrid) { showGrid = false; genre = null }
     val gridState = rememberLazyGridState()
@@ -151,12 +151,13 @@ fun BrowseScreen(screen: Screen, type: String) {
 fun MyListScreen() {
     val app = app()
     val library by app.repository.library.collectAsState()
+    val seenIds by app.repository.seen.collectAsState()
     val session by app.repository.session.collectAsState()
-    val items = remember(library) {
-        library.filter { it.inLibrary && !it.watched }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
+    val items = remember(library, seenIds) {
+        library.filter { it.inLibrary && it.id !in seenIds }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
     }
-    val seen = remember(library) {
-        library.filter { it.inLibrary && it.watched }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
+    val seen = remember(library, seenIds) {
+        library.filter { it.inLibrary && it.id in seenIds }.sortedByDescending { it.state.lastWatched ?: it.mtime ?: "" }
     }
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
     Column(Modifier.fillMaxSize()) {
@@ -175,7 +176,7 @@ fun MyListScreen() {
                             modifier = Modifier.padding(bottom = 14.dp),
                         ) { entry ->
                             val meta = entry.toPreview()
-                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[entry.id] ?: 0f, watched = entry.watched)
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[entry.id] ?: 0f, watched = entry.id in seenIds)
                         }
                     }
                 }
@@ -186,13 +187,37 @@ fun MyListScreen() {
     }
 }
 
+/** Search with voice, recent searches, and what's trending when the box is empty. */
 @Composable
 fun SearchScreen() {
     val app = app()
     val repo = app.repository
     val addons by repo.addons.collectAsState()
+    val seen by repo.seen.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
+    var recents by remember { mutableStateOf(repo.prefs.recentSearches) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    fun run(text: String) {
+        val clean = text.trim()
+        query = clean
+        submitted = clean
+        if (clean.length >= 2) {
+            recents = (listOf(clean) + recents.filterNot { it.equals(clean, true) }).take(8)
+            repo.prefs.recentSearches = recents
+        }
+    }
+
+    val speech = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { run(it) }
+    }
+    val speechIntent = remember {
+        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a title")
+    }
+    val canSpeak = remember { speechIntent.resolveActivity(context.packageManager) != null }
 
     val results by produceState<List<Pair<String, List<MetaPreview>>>?>(null, submitted, addons) {
         if (submitted.length < 2) { value = emptyList(); return@produceState }
@@ -208,23 +233,51 @@ fun SearchScreen() {
                 }
             }.map { it.await() }
         }
-        value = found.groupBy({ it.first }, { it.second }).map { (title, lists) -> title to lists.flatten().distinctBy { it.id } }
+        value = found.groupBy({ it.first }, { it.second }).map { (title, lists) -> title to lists.flatMap { it }.distinctBy { it.id } }
             .filter { it.second.isNotEmpty() }
+    }
+    // Trending: the first catalogue of each type, shown while the box is empty.
+    val trending by produceState<List<Pair<String, List<MetaPreview>>>>(emptyList(), addons) {
+        val rows = mutableListOf<Pair<String, List<MetaPreview>>>()
+        for ((title, type) in listOf("Trending films" to "movie", "Trending shows" to "series")) {
+            val source = addons.firstNotNullOfOrNull { addon -> addon.manifest.catalogs.firstOrNull { it.type == type && it.isBoardCatalog }?.let { addon to it } } ?: continue
+            val metas = runCatching { repo.catalogs.catalog(source.first, type, source.second.id) }.getOrDefault(emptyList())
+            if (metas.isNotEmpty()) rows += title to metas.take(20)
+            value = rows.toList()
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.Search, onOpen = app.navigator::open)
-        Row(Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp).fillMaxWidth()) {
-            SearchField(query, onChange = { query = it }, onSearch = { submitted = query.trim() })
+        Row(Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp).fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SearchField(query, onChange = { query = it }, onSearch = { run(query) })
+            if (canSpeak) com.parcstream.tv.ui.components.ParcButton("🎤 Speak", { runCatching { speech.launch(speechIntent) } })
         }
         val list = results
         when {
-            submitted.length < 2 -> CenterMessage("Type a title and press Search.")
+            submitted.length < 2 -> LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
+                if (recents.isNotEmpty()) item("recent") {
+                    Column(Modifier.padding(bottom = 10.dp)) {
+                        Text("Recent searches", style = Type.rowTitle, color = Parc.Text, modifier = Modifier.padding(start = ScreenPadding, bottom = 8.dp))
+                        LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(recents) { r -> Chip(r, false) { run(r) } }
+                            item { Chip("Clear", false) { recents = emptyList(); repo.prefs.recentSearches = emptyList() } }
+                        }
+                    }
+                }
+                trending.forEach { (title, metas) ->
+                    item(key = title) {
+                        com.parcstream.tv.ui.components.CardRow(title = title, items = metas, key = { it.id }, modifier = Modifier.padding(bottom = 8.dp)) { meta ->
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, watched = meta.id in seen)
+                        }
+                    }
+                }
+            }
             list == null -> CenterMessage("Searching…")
-            list.isEmpty() -> CenterMessage("No results for “$submitted”.")
+            list.isEmpty() -> CenterMessage("No results for “$submitted”. Names of actors and directors work too.")
             else -> {
                 val all = list.flatMap { it.second }.distinctBy { it.id }
-                PosterGrid(all, rememberLazyGridState(), emptyMap(), emptySet())
+                PosterGrid(all, rememberLazyGridState(), emptyMap(), seen)
             }
         }
     }

@@ -46,13 +46,15 @@ import coil.compose.AsyncImage
 import com.parcstream.tv.data.LibraryItem
 import com.parcstream.tv.data.MetaPreview
 import com.parcstream.tv.data.Video
+import com.parcstream.tv.ui.home.toPreview
+import com.parcstream.tv.ui.openTitleMenu
 import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 
 val PosterWidth = 96.dp
 val PosterHeight = 144.dp
-private val CardShape = RoundedCornerShape(6.dp)
-private val FocusBorder = Border(BorderStroke(2.dp, Parc.Focus), inset = 0.dp, shape = CardShape)
+val CardShape = RoundedCornerShape(6.dp)
+val FocusBorder = Border(BorderStroke(2.dp, Parc.Focus), inset = 0.dp, shape = CardShape)
 
 /** Edge of the screen content, as in the mockup. */
 val ScreenPadding = 48.dp
@@ -93,9 +95,12 @@ fun PosterCard(
     onFocus: (() -> Unit)? = null,
     width: Dp = PosterWidth,
     watched: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val app = com.parcstream.tv.ui.app()
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick ?: { app.openTitleMenu(meta) },
         modifier = modifier
             .size(width, width * 1.5f)
             .onFocusChanged { if (it.isFocused) onFocus?.invoke() },
@@ -139,7 +144,9 @@ fun ContinueCard(
     badge: String? = null,
     dim: Boolean = false,
     onFocus: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val app = com.parcstream.tv.ui.app()
     var focused by remember { mutableStateOf(false) }
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (dim) 0.55f else 1f, tween(300), label = "dim")
     val width by animateDpAsState(if (focused) 240.dp else 158.dp, tween(380, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "width")
@@ -147,6 +154,7 @@ fun ContinueCard(
     val started = item.state.timeOffset > 1000
     Surface(
         onClick = onClick,
+        onLongClick = onLongClick ?: { app.openTitleMenu(item.toPreview()) },
         modifier = modifier
             .size(width, 105.dp)
             .graphicsLayer { this.alpha = alpha }
@@ -202,10 +210,12 @@ fun EpisodeCard(
     watched: Boolean = false,
     fallbackImage: String? = null,
     onFocus: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Column(modifier.width(210.dp)) {
         Surface(
             onClick = onClick,
+            onLongClick = onLongClick,
             modifier = Modifier.size(210.dp, 118.dp).onFocusChanged { if (it.isFocused) onFocus?.invoke() },
             shape = ClickableSurfaceDefaults.shape(CardShape),
             colors = ClickableSurfaceDefaults.colors(containerColor = Parc.Surface, focusedContainerColor = Parc.Surface),
@@ -220,7 +230,7 @@ fun EpisodeCard(
                 modifier = Modifier.fillMaxSize(),
             )
             Badge("E${video.episode ?: "?"}", Modifier.align(Alignment.TopStart).padding(6.dp))
-            if (watched) Badge("Watched", Modifier.align(Alignment.TopEnd).padding(6.dp), accent = true)
+            if (watched) WatchedBadge(Modifier.align(Alignment.TopEnd).padding(6.dp), size = 22.dp)
             if (progress > 0f) ProgressStrip(progress, Modifier.align(Alignment.BottomCenter))
         }
         Text(

@@ -15,12 +15,40 @@ class ParcApp : Application(), ImageLoaderFactory {
     lateinit var updater: com.parcstream.tv.update.Updater
         private set
 
+    lateinit var profiles: com.parcstream.tv.data.Profiles
+        private set
+
+    /** True once "Who's watching?" has been answered in this run of the app. */
+    var profileChosen = false
+
     override fun onCreate() {
         super.onCreate()
         Http.cacheDir = cacheDir
-        val prefs = Prefs(this)
-        repository = Repository(this, prefs)
+        profiles = com.parcstream.tv.data.Profiles(this)
+        open(profiles.activeId)
+    }
+
+    private fun open(id: String) {
+        val prefs = Prefs(this, profiles.storeName(id))
+        repository = Repository(this, prefs, profiles.filePrefix(id))
         updater = com.parcstream.tv.update.Updater(this, prefs)
+    }
+
+    /** Removes a profile and what it stored on this TV. */
+    fun deleteProfile(id: String) {
+        val prefix = profiles.filePrefix(id)
+        val store = profiles.storeName(id)
+        profiles.remove(id)
+        if (profiles.activeId != id) open(profiles.activeId)
+        deleteSharedPreferences(store)
+        listOf("addons.json", "library.json").forEach { java.io.File(filesDir, prefix + it).delete() }
+    }
+
+    /** Opens another profile. The caller restarts the screen so it reads the new one. */
+    fun switchProfile(id: String) {
+        profiles.activate(id)
+        open(id)
+        profileChosen = true
     }
 
     /**

@@ -17,10 +17,13 @@ sealed class Screen(val key: String) {
     data object Settings : Screen("settings")
     data object Login : Screen("login")
     data object Addons : Screen("addons")
+    data object NewThisWeek : Screen("new")
+    data object Profiles : Screen("profiles")
+    data class Person(val name: String) : Screen("person:$name")
     data class Details(val meta: MetaPreview) : Screen("details:${meta.id}")
 
     /** Choosing a stream for a movie (video id = meta id) or an episode. */
-    data class Streams(val meta: MetaPreview, val video: Video?, val autoPlay: Boolean = true) :
+    data class Streams(val meta: MetaPreview, val video: Video?, val autoPlay: Boolean = true, val fromStart: Boolean = false) :
         Screen("streams:${meta.id}:${video?.id ?: meta.id}")
 
     /** [streams] is the ranked list, best first, used for backups if one fails. */
@@ -32,7 +35,7 @@ sealed class Screen(val key: String) {
         val startMs: Long?,
     ) : Screen("player:${meta.id}:${video?.id}")
 
-    val isTab: Boolean get() = this is Home || this is Movies || this is Series || this is MyList || this is Search || this is Settings
+    val isTab: Boolean get() = this is Home || this is Movies || this is Series || this is NewThisWeek || this is MyList || this is Search || this is Settings
 }
 
 /** A simple back stack. Tabs replace the stack; everything else is pushed on top. */

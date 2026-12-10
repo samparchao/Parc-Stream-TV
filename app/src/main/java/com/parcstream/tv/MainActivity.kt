@@ -25,10 +25,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val parc = application as ParcApp
         val signedIn = parc.repository.session.value != null || parc.repository.prefs.guestAddonUrls.isNotEmpty()
-        val navigator = Navigator(if (signedIn) Screen.Home else Screen.Login)
+        val askWho = parc.profiles.all.size > 1 && !parc.profileChosen
+        val navigator = Navigator(if (askWho) Screen.Profiles else if (signedIn) Screen.Home else Screen.Login)
         val model = AppModel(this, parc.repository, navigator, parc.updater)
         setContent { ParcTheme { CompositionLocalProvider(LocalApp provides model) { ParcRoot() } } }
         // Let the first frame draw from the cache before any network work starts.
+        if (!askWho) parc.profileChosen = true
         window.decorView.postDelayed({
             parc.repository.refreshInBackground()
             parc.updater.checkOnStartup()
@@ -40,6 +42,8 @@ class MainActivity : ComponentActivity() {
 private fun ParcRoot() {
     val nav = com.parcstream.tv.ui.app().navigator
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
+    val model = com.parcstream.tv.ui.app()
+    Box(Modifier.fillMaxSize()) {
     androidx.compose.animation.AnimatedContent(
         targetState = nav.current,
         contentKey = { it.key },
@@ -64,11 +68,16 @@ private fun ParcRoot() {
             Screen.Search -> com.parcstream.tv.ui.browse.SearchScreen()
             Screen.Settings -> com.parcstream.tv.ui.settings.SettingsScreen()
             Screen.Addons -> com.parcstream.tv.ui.addons.AddonsScreen()
+            Screen.NewThisWeek -> com.parcstream.tv.ui.browse.NewThisWeekScreen()
+            Screen.Profiles -> com.parcstream.tv.ui.profiles.ProfilesScreen()
+            is Screen.Person -> com.parcstream.tv.ui.details.PersonScreen(screen)
             Screen.Login -> com.parcstream.tv.ui.login.LoginScreen(onDone = { nav.open(Screen.Home) })
             is Screen.Details -> com.parcstream.tv.ui.details.DetailsScreen(screen)
             is Screen.Streams -> com.parcstream.tv.ui.streams.StreamsScreen(screen)
             is Screen.Player -> com.parcstream.tv.ui.player.PlayerScreen(screen)
         }
       }
+    }
+    model.menu?.let { menu -> com.parcstream.tv.ui.components.ActionMenuOverlay(menu) { model.menu = null } }
     }
 }

@@ -38,6 +38,9 @@ import com.parcstream.tv.ui.Screen
 import com.parcstream.tv.ui.app
 import com.parcstream.tv.ui.components.Art
 import com.parcstream.tv.ui.components.CardRow
+import com.parcstream.tv.ui.components.CastMember
+import com.parcstream.tv.ui.components.CastRow
+import com.parcstream.tv.ui.openEpisodeMenu
 import com.parcstream.tv.ui.components.CenterMessage
 import com.parcstream.tv.ui.components.EpisodeCard
 import com.parcstream.tv.ui.components.HeroBackdrop
@@ -74,50 +77,87 @@ fun DetailsScreen(screen: Screen.Details) {
     val resume = item?.takeIf { it.inContinueWatching || it.state.videoId != null }
     val playRequester = remember { FocusRequester() }
     LaunchedEffect(meta?.id) { runCatching { playRequester.requestFocus() } }
+    val seenIds by repo.seen.collectAsState()
+    val overrides by repo.prefs.overrides.collectAsState()
+    val isSeen = screen.meta.id in seenIds
+    val started = item != null && item.state.timeOffset > 1000
+
+    val people = remember(meta?.id) {
+        buildList {
+            meta?.director.orEmpty().forEach { add(CastMember(it, "Director")) }
+            meta?.cast.orEmpty().forEach { add(CastMember(it, null)) }
+        }.distinctBy { it.name }
+    }
+    val collection by produceState<List<MetaPreview>>(emptyList(), meta?.id, addons) {
+        val base = com.parcstream.tv.domain.Franchise.baseOf(screen.meta.name) ?: return@produceState
+        val sources = addons.flatMap { addon -> addon.manifest.catalogs.filter { it.supportsSearch && it.type == screen.meta.type }.map { addon to it } }
+        val found = sources.flatMap { (addon, catalog) ->
+            runCatching { repo.catalogs.catalog(addon, catalog.type, catalog.id, mapOf("search" to base)) }.getOrDefault(emptyList())
+        }
+        value = com.parcstream.tv.domain.Franchise.related(screen.meta, found)
+    }
 
     Box(Modifier.fillMaxSize()) {
         HeroBackdrop(Art.backdrop(preview.id, preview.background), height = 330.dp)
-        Column(Modifier.fillMaxSize()) {
-            HeroText(
-                meta = preview,
-                tag = listOfNotNull(typeLabel(preview.type), preview.genres?.firstOrNull()).joinToString(" · "),
-                qualityBadge = qualityBadge(settings.maxQuality),
-                modifier = Modifier.padding(start = ScreenPadding, top = 36.dp),
-                buttons = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val label = when {
-                            !isSeries -> if (item != null && item.state.timeOffset > 1000) "Resume" else "Play"
-                            resume != null -> episodeButton(resume.state.videoId, screen.meta.id, resume.state.timeOffset > 1000)
-                            else -> "Play S1 · E1"
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 60.dp)) {
+            item {
+                HeroText(
+                    meta = preview,
+                    tag = listOfNotNull(typeLabel(preview.type), preview.genres?.firstOrNull()).joinToString(" · "),
+                    qualityBadge = qualityBadge(settings.maxQuality),
+                    modifier = Modifier.padding(start = ScreenPadding, top = 36.dp, bottom = 40.dp),
+                    buttons = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val label = when {
+                                !isSeries -> if (started) "Resume" else "Play"
+                                resume != null -> episodeButton(resume.state.videoId, screen.meta.id, resume.state.timeOffset > 1000)
+                                else -> "Play S1 · E1"
+                            }
+                            fun currentEpisode(): Video? = if (isSeries) {
+                                resume?.state?.videoId?.let { id -> meta?.videos?.firstOrNull { it.id == id } }
+                                    ?: meta?.videos?.firstOrNull { it.season == activeSeason }
+                            } else null
+                            ParcButton(
+                                label, primary = true, icon = Icons.Filled.PlayArrow,
+                                modifier = Modifier.focusRequester(playRequester),
+                                onClick = { app.navigator.open(Screen.Streams(preview, currentEpisode())) },
+                            )
+                            if (started) {
+                                ParcButton("Start over", onClick = { app.navigator.open(Screen.Streams(preview, currentEpisode(), fromStart = true)) })
+                            }
+                            ParcButton(
+                                if (inList) "In My List" else "Add to My List",
+                                icon = if (inList) Icons.Filled.Check else Icons.Filled.Add,
+                                onClick = { repo.toggleList(preview) },
+                            )
+                            ParcButton(
+                                if (isSeen) "Watched ✓" else "Mark watched",
+                                onClick = { repo.setTitleWatched(preview, !isSeen) },
+                            )
                         }
-                        ParcButton(
-                            label, primary = true, icon = Icons.Filled.PlayArrow,
-                            modifier = Modifier.focusRequester(playRequester),
-                            onClick = {
-                                val video = if (isSeries) {
-                                    resume?.state?.videoId?.let { id -> meta?.videos?.firstOrNull { it.id == id } }
-                                        ?: meta?.videos?.firstOrNull { it.season == activeSeason }
-                                } else null
-                                app.navigator.open(Screen.Streams(preview, video))
-                            },
-                        )
-                        ParcButton(
-                            if (inList) "In My List" else "Add to My List",
-                            icon = if (inList) Icons.Filled.Check else Icons.Filled.Add,
-                            onClick = { repo.toggleList(preview) },
-                        )
-                    }
-                },
-            )
-            Box(Modifier.weight(1f))
+                    },
+                )
+            }
             if (isSeries && meta != null && seasons.isNotEmpty()) {
-                Episodes(meta!!, seasons, activeSeason, onSeason = { season = it }) { video ->
-                    app.navigator.open(Screen.Streams(preview, video))
+                item {
+                    Episodes(meta!!, seasons, activeSeason, onSeason = { season = it }, overrides) { video, fromStart ->
+                        app.navigator.open(Screen.Streams(preview, video, fromStart = fromStart))
+                    }
                 }
             } else if (isSeries && meta == null) {
-                CenterMessage("Loading episodes…", Modifier.padding(bottom = 40.dp))
+                item { CenterMessage("Loading episodes…", Modifier.padding(bottom = 40.dp)) }
             }
-            Box(Modifier.padding(bottom = 24.dp))
+            if (people.isNotEmpty()) {
+                item { CastRow(people, Modifier.padding(top = 8.dp)) { app.navigator.open(Screen.Person(it.name)) } }
+            }
+            if (collection.isNotEmpty()) {
+                item {
+                    val base = com.parcstream.tv.domain.Franchise.baseOf(screen.meta.name)
+                    CardRow(title = "More in the $base collection", items = collection, key = { it.id }, modifier = Modifier.padding(top = 8.dp)) { m ->
+                        com.parcstream.tv.ui.components.PosterCard(m, onClick = { app.navigator.open(Screen.Details(m)) }, watched = m.id in seenIds)
+                    }
+                }
+            }
         }
     }
 }
@@ -129,7 +169,7 @@ private fun episodeButton(videoId: String?, id: String, resuming: Boolean): Stri
 }
 
 @Composable
-private fun Episodes(meta: Meta, seasons: List<Int>, activeSeason: Int?, onSeason: (Int) -> Unit, onPlay: (Video) -> Unit) {
+private fun Episodes(meta: Meta, seasons: List<Int>, activeSeason: Int?, onSeason: (Int) -> Unit, overrides: com.parcstream.tv.data.Overrides, onPlay: (Video, Boolean) -> Unit) {
     val app = app()
     val library by app.repository.library.collectAsState()
     val item = remember(library) { library.firstOrNull { it.id == meta.id } }
@@ -165,11 +205,15 @@ private fun Episodes(meta: Meta, seasons: List<Int>, activeSeason: Int?, onSeaso
         itemSpacing = 12.dp,
     ) { video ->
         val onThis = item?.state?.videoId == video.id
+        val watched = app.repository.isEpisodeWatched(meta, video) && overrides == overrides
+        val hasProgress = onThis && item != null && item.state.timeOffset > 1000
         EpisodeCard(
             video = video,
-            onClick = { onPlay(video) },
-            progress = if (onThis && item != null) item.progress else 0f,
+            onClick = { onPlay(video, false) },
+            progress = if (hasProgress && item != null) item.progress else 0f,
+            watched = watched,
             fallbackImage = Art.wide(meta.id, meta.background),
+            onLongClick = { app.openEpisodeMenu(meta.toPreview(), video, watched, hasProgress) { fromStart -> onPlay(video, fromStart) } },
         )
     }
 }

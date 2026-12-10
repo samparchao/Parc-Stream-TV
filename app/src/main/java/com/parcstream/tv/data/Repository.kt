@@ -11,7 +11,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -28,6 +30,7 @@ const val CINEMETA_URL = "https://v3-cinemeta.strem.io/manifest.json"
 class Repository(
     private val context: Context,
     val prefs: Prefs,
+    private val filePrefix: String = "",
     val api: StremioApi = StremioApi(),
     val addonClient: AddonClient = AddonClient(),
 ) {
@@ -48,13 +51,13 @@ class Repository(
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
     private fun <T> readCache(name: String, serializer: kotlinx.serialization.KSerializer<T>): T? = runCatching {
-        File(context.filesDir, name).takeIf { it.exists() }?.readText()?.let { StremioJson.decodeFromString(serializer, it) }
+        File(context.filesDir, filePrefix + name).takeIf { it.exists() }?.readText()?.let { StremioJson.decodeFromString(serializer, it) }
     }.getOrNull()
 
     private fun <T> writeCache(name: String, serializer: kotlinx.serialization.KSerializer<T>, value: T) {
         runCatching {
-            val file = File(context.filesDir, name)
-            val tmp = File(context.filesDir, "$name.tmp")
+            val file = File(context.filesDir, filePrefix + name)
+            val tmp = File(context.filesDir, "$filePrefix$name.tmp")
             tmp.writeText(StremioJson.encodeToString(serializer, value))
             tmp.renameTo(file)
         }
@@ -262,9 +265,72 @@ class Repository(
         saveLibraryItem(item.copy(state = state))
     }
 
+    // --- Watched marks and Continue watching, set by hand -----------------------------------
+
+    /** Titles shown with the eye: films the library says are watched, and shows marked watched. */
+    val seen: StateFlow<Set<String>> = kotlinx.coroutines.flow.combine(_library, prefs.overrides) { library, o ->
+        library.filter { it.watched && it.id !in o.unwatchedTitles }.map { it.id }.toSet() + o.watchedTitles
+    }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    /** Whether a title belongs in Continue watching and Up next right now. */
+    fun showsInContinue(item: LibraryItem): Boolean {
+        if (!item.inContinueWatching || item.id in seen.value) return false
+        val gone = prefs.overrides.value.dismissed[item.id] ?: return true
+        return (item.state.lastWatched ?: "") > gone
+    }
+
+    /** Take a title off Continue watching and Up next until it is watched again. */
     fun dismissFromContinueWatching(id: String) {
         val item = libraryItem(id) ?: return
+        prefs.updateOverrides { it.copy(dismissed = it.dismissed + (id to (item.state.lastWatched ?: now()))) }
         saveLibraryItem(item.copy(state = item.state.copy(timeOffset = 0)))
+    }
+
+    /** Marks a film or a whole show watched or unwatched. Films are saved to the account; shows are kept on this TV. */
+    fun setTitleWatched(meta: MetaPreview, watched: Boolean) {
+        val id = meta.id
+        if (meta.type == "movie") {
+            val item = itemFor(meta)
+            val state = if (watched) item.state.copy(lastWatched = now(), timesWatched = maxOf(1, item.state.timesWatched), flaggedWatched = 1, timeOffset = 0)
+            else item.state.copy(timesWatched = 0, flaggedWatched = 0, timeOffset = 0)
+            saveLibraryItem(item.copy(state = state))
+            prefs.updateOverrides { it.copy(unwatchedTitles = it.unwatchedTitles - id, dismissed = it.dismissed - id) }
+        } else {
+            prefs.updateOverrides { o ->
+                o.copy(
+                    watchedTitles = if (watched) o.watchedTitles + id else o.watchedTitles - id,
+                    watchedVideos = o.watchedVideos.filterNot { it.startsWith("$id:") }.toSet(),
+                    unwatchedVideos = o.unwatchedVideos.filterNot { it.startsWith("$id:") }.toSet(),
+                )
+            }
+            if (watched) libraryItem(id)?.let { saveLibraryItem(it.copy(state = it.state.copy(timeOffset = 0))) }
+        }
+    }
+
+    fun setEpisodeWatched(meta: MetaPreview, videoId: String, watched: Boolean) {
+        prefs.updateOverrides { o ->
+            o.copy(
+                watchedVideos = if (watched) o.watchedVideos + videoId else o.watchedVideos - videoId,
+                unwatchedVideos = if (watched) o.unwatchedVideos - videoId else o.unwatchedVideos + videoId,
+                // Marking one episode on a show marked as a whole means the whole mark no longer holds.
+                watchedTitles = o.watchedTitles - meta.id,
+            )
+        }
+    }
+
+    /** Whether an episode counts as watched: marked by hand, else anything before where the show is up to. */
+    fun isEpisodeWatched(meta: Meta, video: Video): Boolean {
+        val o = prefs.overrides.value
+        if (video.id in o.watchedVideos) return true
+        if (video.id in o.unwatchedVideos) return false
+        if (meta.id in o.watchedTitles) return true
+        val item = libraryItem(meta.id) ?: return false
+        val current = item.state.videoId ?: return false
+        val order = meta.videos.orEmpty().filter { (it.season ?: 0) > 0 }.sortedWith(compareBy({ it.season }, { it.episode }))
+        val at = order.indexOfFirst { it.id == current }
+        val me = order.indexOfFirst { it.id == video.id }
+        if (at < 0 || me < 0) return false
+        return me < at || (me == at && item.progress >= 0.92f)
     }
 
     companion object {

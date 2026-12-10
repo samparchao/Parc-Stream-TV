@@ -3,6 +3,12 @@ package com.parcstream.tv.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -196,4 +202,31 @@ fun WatchedBadge(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.D
         drawCircle(Parc.Accent, radius = w * 0.14f, center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.5f))
         drawCircle(Parc.OnAccent, radius = w * 0.07f, center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.5f))
     }
+}
+
+/** A single-line text box styled like the sign-in fields. */
+@Composable
+fun TextBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, onDone: () -> Unit = {}) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = Type.label.copy(color = Parc.Text),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(Parc.Accent),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        decorationBox = { inner ->
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xFF0F0F11), RoundedCornerShape(10.dp))
+                    .border(2.dp, if (focused) Parc.Accent else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                if (value.isEmpty()) Text(hint, style = Type.label, color = Parc.TextDim)
+                inner()
+            }
+        },
+    )
 }

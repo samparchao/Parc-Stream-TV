@@ -123,7 +123,7 @@ fun StreamsScreen(screen: Screen.Streams) {
         vm.stopped = true
         repo.prefs.setLastStreamKey(screen.meta.id, stream.behaviorHints?.bingeGroup ?: stream.url)
         val list = ranked.ranked.map { it.stream }
-        val start = item?.takeIf { it.state.videoId == videoId && it.state.timeOffset > 10_000 }?.state?.timeOffset
+        val start = item?.takeIf { !screen.fromStart && it.state.videoId == videoId && it.state.timeOffset > 10_000 }?.state?.timeOffset
         app.navigator.replace(Screen.Player(screen.meta, screen.video, stream, list, start))
     }
 
