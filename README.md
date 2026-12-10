@@ -9,6 +9,12 @@ A native Fire TV app for Stremio-style streaming: Kotlin, Jetpack Compose for TV
 - **Home:** Continue Watching, Up next (new episodes, with a badge), Because you watched, My List, Movies, Series and search, with a silent trailer behind the hero.
 - **Add-on manager:** reorder, add by link and remove add-ons, saved to your Stremio account.
 - **Speed-aware picking:** the app measures your real connection while playing (and can test it) so files too big for it move down the list.
+- **Profiles:** "Who's watching?" with separate settings and remembered tracks, and an optional separate Stremio account (own list and Continue watching) per profile.
+- **Watched marks:** long-press any poster or episode to mark it watched/unwatched, remove it from Continue watching, resume or start over. Watched films get an eye badge and move to a "Watched" row in My List.
+- **Cast and collections:** cast and crew on every title, a page per person, and "More in the ... collection" found from sequel names.
+- **New tab:** episodes of shows you follow that came out this week or are coming next week.
+- **Search:** recent searches, trending when empty, and voice search where the TV supports it.
+- **Sync:** audio delay and subtitle delay in the player menu, saved per show.
 - **In-app updates** from GitHub Releases.
 
 ## Build

@@ -72,7 +72,7 @@ import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 import kotlinx.coroutines.delay
 
-private enum class MenuKind { None, Audio, Subtitles, Speed, Sleep }
+private enum class MenuKind { None, Audio, Subtitles, Sync, Speed, Sleep }
 
 private fun clock(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
@@ -155,6 +155,8 @@ fun PlayerScreen(screen: Screen.Player) {
             onBackup = { toast = "That stream was struggling, so we switched to a backup." },
             onFatal = { message = it },
             onThroughput = { mbps -> repo.prefs.measuredMbps = mbps },
+            initialAudioDelayMs = repo.prefs.showTracks(screen.meta.id)?.audioDelayMs ?: 0,
+            initialSubtitleDelayMs = repo.prefs.showTracks(screen.meta.id)?.subtitleDelayMs ?: 0,
             onUserSeek = { from, to ->
                 if (type == "series" && screen.meta.id.startsWith("tt")) SkipSegments.learnSeek(repo.prefs, screen.meta.id, from, to)
             },
@@ -341,7 +343,11 @@ fun PlayerScreen(screen: Screen.Player) {
                     setUserDefaultStyle()
                     setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleSize / 100f)
                     controller.exo.addListener(object : androidx.media3.common.Player.Listener {
-                        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) { setCues(cueGroup.cues) }
+                        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                            // A "later" delay for subtitles inside the file holds each change back.
+                            val wait = controller.embeddedCueDelayMs
+                            if (wait <= 0) setCues(cueGroup.cues) else postDelayed({ setCues(cueGroup.cues) }, wait)
+                        }
                     })
                 }
             },
@@ -432,6 +438,18 @@ fun PlayerScreen(screen: Screen.Player) {
                 text = controller.textTracks,
                 externalLabels = controller.externalOptions.map { it.lang to it },
                 speed = controller.speed,
+                audioDelayMs = controller.audioDelayMs,
+                subtitleDelayMs = controller.subtitleDelayMs,
+                audioDelayLive = controller.audioDelayLive,
+                subtitleDelayWorks = controller.subtitleDelayWorks,
+                onAudioDelay = { ms ->
+                    controller.changeAudioDelay(ms)
+                    repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(audioDelayMs = controller.audioDelayMs) }
+                },
+                onSubtitleDelay = { ms ->
+                    controller.changeSubtitleDelay(ms)
+                    repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(subtitleDelayMs = controller.subtitleDelayMs) }
+                },
                 onAudio = {
                     controller.selectAudio(it.id)
                     it.language?.let { lang -> repo.prefs.rememberShowTracks(screen.meta.id) { s -> s.copy(audio = lang) } }
@@ -495,6 +513,12 @@ private fun TrackMenu(
     text: List<TrackOption>,
     externalLabels: List<Pair<String, com.parcstream.tv.data.Subtitle>>,
     speed: Float,
+    audioDelayMs: Int,
+    subtitleDelayMs: Int,
+    audioDelayLive: Boolean,
+    subtitleDelayWorks: Boolean,
+    onAudioDelay: (Int) -> Unit,
+    onSubtitleDelay: (Int) -> Unit,
     onAudio: (TrackOption) -> Unit,
     onText: (TrackOption?) -> Unit,
     onExternal: (com.parcstream.tv.data.Subtitle) -> Unit,
@@ -505,9 +529,9 @@ private fun TrackMenu(
     val firstFocus = remember(kind) { FocusRequester() }
     LaunchedEffect(kind) { delay(60); runCatching { firstFocus.requestFocus() } }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.width(380.dp).fillMaxSize().background(Parc.Background).padding(24.dp)) {
+        Column(Modifier.width(540.dp).fillMaxSize().background(Parc.Background).padding(24.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((k, label) in listOf(MenuKind.Audio to "Audio", MenuKind.Subtitles to "Subtitles", MenuKind.Speed to "Speed", MenuKind.Sleep to "Sleep")) {
+                for ((k, label) in listOf(MenuKind.Audio to "Audio", MenuKind.Subtitles to "Subtitles", MenuKind.Sync to "Sync", MenuKind.Speed to "Speed", MenuKind.Sleep to "Sleep")) {
                     ParcButton(label, { onKind(k) }, primary = k == kind)
                 }
             }
@@ -528,6 +552,23 @@ private fun TrackMenu(
                             }
                         }
                     }
+                    MenuKind.Sync -> {
+                        item { SyncRow("Audio delay", audioDelayMs, onAudioDelay, Modifier.focusRequester(firstFocus)) }
+                        item {
+                            if (!audioDelayLive) Text(
+                                "This file's sound is sent untouched to your receiver, which can't be delayed here. Turn off surround passthrough in Settings, or restart the show after setting a delay.",
+                                style = Type.small, color = Parc.TextMuted,
+                            ) else Text("Positive: sound later. Negative: sound earlier.", style = Type.small, color = Parc.TextDim)
+                        }
+                        item { Column { Spacer(Modifier.height(10.dp)); SyncRow("Subtitle delay", subtitleDelayMs, onSubtitleDelay) } }
+                        item {
+                            Text(
+                                if (subtitleDelayWorks) "Positive: subtitles later. Negative: earlier. Saved for this show."
+                                else "Subtitles inside the file can only be shown later. Pick one from add-ons to move them earlier.",
+                                style = Type.small, color = Parc.TextDim,
+                            )
+                        }
+                    }
                     MenuKind.Speed -> items(listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) { v ->
                         ParcButton((if (v == speed) "✓ " else "") + "${v}x", { onSpeed(v) }, Modifier.fillMaxWidth().then(if (v == speed) Modifier.focusRequester(firstFocus) else Modifier))
                     }
@@ -537,6 +578,22 @@ private fun TrackMenu(
                     MenuKind.None -> {}
                 }
             }
+        }
+    }
+}
+
+
+/** "−0.1 s / value / +0.1 s" for one delay, with a reset. */
+@Composable
+private fun SyncRow(label: String, valueMs: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("$label: ${if (valueMs > 0) "+" else ""}${"%.1f".format(valueMs / 1000f)} s", style = Type.bodyStrong, color = Parc.Text)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ParcButton("−0.5", { onChange(valueMs - 500) }, modifier)
+            ParcButton("−0.1", { onChange(valueMs - 100) })
+            ParcButton("+0.1", { onChange(valueMs + 100) })
+            ParcButton("+0.5", { onChange(valueMs + 500) })
+            ParcButton("Reset", { onChange(0) })
         }
     }
 }

@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.parcstream.tv.data.Http
 import com.parcstream.tv.data.Settings
 import com.parcstream.tv.data.Stream
 import com.parcstream.tv.data.Subtitle
@@ -69,7 +70,19 @@ class PlayerController(
     private val onEnded: () -> Unit,
     private val onThroughput: (Double) -> Unit = {},
     private val onUserSeek: (from: Long, to: Long) -> Unit = { _, _ -> },
+    initialAudioDelayMs: Int = 0,
+    initialSubtitleDelayMs: Int = 0,
 ) : Player.Listener {
+
+    private val audioDelay = AudioDelay().also { it.set(initialAudioDelayMs) }
+
+    /** With an audio delay set from the start the sound is decoded here, so the delay can be applied. */
+    private val decodesAudio = !settings.audioPassthrough || initialAudioDelayMs != 0
+
+    var audioDelayMs by mutableStateOf(initialAudioDelayMs)
+        private set
+    var subtitleDelayMs by mutableStateOf(initialSubtitleDelayMs)
+        private set
 
     private val handler = Handler(Looper.getMainLooper())
     private val meter = StreamTools.ThroughputMeter()
@@ -125,13 +138,13 @@ class PlayerController(
             // With passthrough off, Dolby/DTS is decoded to PCM on the Fire TV instead of
             // being sent as a bitstream to the receiver.
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? {
-                if (settings.audioPassthrough) return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
                 @Suppress("DEPRECATION")
-                return DefaultAudioSink.Builder()
-                    .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                val builder = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .build()
+                    .setAudioProcessors(arrayOf(audioDelay))
+                if (decodesAudio) builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                return builder.build()
             }
         }.setEnableDecoderFallback(true)
 
@@ -403,7 +416,55 @@ class PlayerController(
     fun useExternalSubtitle(subtitle: Subtitle) {
         chosenExternal = subtitle
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
-        load(current, exo.currentPosition, subtitle)
+        if (subtitleDelayMs == 0) load(current, exo.currentPosition, subtitle) else reloadShifted()
+    }
+
+    // --- Sync: audio and subtitle delay ----------------------------------------------------
+
+    /** True when the sound is decoded here, so [changeAudioDelay] takes effect now. */
+    val audioDelayLive: Boolean get() = decodesAudio || mediaInfo?.passthrough != true
+
+    fun changeAudioDelay(ms: Int) {
+        audioDelayMs = ms.coerceIn(-3000, 3000)
+        audioDelay.set(audioDelayMs)
+    }
+
+    /** Add-on subtitles can move either way; subtitles inside the file can only be shown later. */
+    val subtitleDelayWorks: Boolean get() = chosenExternal != null || subtitleDelayMs >= 0
+
+    /** How long to hold back cues from a subtitle inside the file. */
+    val embeddedCueDelayMs: Long get() = if (chosenExternal == null && subtitleDelayMs > 0) subtitleDelayMs.toLong() else 0L
+
+    fun changeSubtitleDelay(ms: Int) {
+        subtitleDelayMs = ms.coerceIn(-10_000, 10_000)
+        if (chosenExternal != null) {
+            handler.removeCallbacks(applyShift)
+            handler.postDelayed(applyShift, 700)
+        }
+    }
+
+    private val applyShift = Runnable { reloadShifted() }
+    private val subtitleText = HashMap<String, String>()
+
+    /** Downloads the chosen subtitle, shifts its times and reloads the video with the shifted copy. */
+    private fun reloadShifted() {
+        val chosen = chosenExternal ?: return
+        val delay = subtitleDelayMs.toLong()
+        background.execute {
+            val shifted = runCatching {
+                val raw = subtitleText.getOrPut(chosen.url) {
+                    Http.client.newCall(okhttp3.Request.Builder().url(chosen.url).build()).execute().use { it.body?.string().orEmpty() }
+                }
+                val vtt = SubtitleShift.isVtt(raw)
+                val file = java.io.File(activity.cacheDir, "subtitle-shifted.${if (vtt) "vtt" else "srt"}")
+                file.writeText(SubtitleShift.shift(raw, delay))
+                chosen.copy(url = android.net.Uri.fromFile(file).toString() + "?t=${System.currentTimeMillis()}")
+            }.getOrNull()
+            handler.post {
+                if (chosenExternal != chosen) return@post
+                load(current, exo.currentPosition, shifted ?: chosen)
+            }
+        }
     }
 
     /** Downloads the first part of another stream into the disk cache so it starts instantly later. */
