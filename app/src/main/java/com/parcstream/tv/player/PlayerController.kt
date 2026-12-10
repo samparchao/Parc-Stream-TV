@@ -152,7 +152,7 @@ class PlayerController(
         // high-bitrate file can't exhaust a Fire TV Stick's memory.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(30_000, 120_000, 2_000, 4_000)
-            .setTargetBufferBytes(120 * 1024 * 1024)
+            .setTargetBufferBytes(64 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 

@@ -216,11 +216,11 @@ class Repository(
     private fun now() = Instant.now().toString()
 
     /** Saves a changed item here and, when signed in, to the account. */
-    fun saveLibraryItem(item: LibraryItem, sync: Boolean = true) {
+    fun saveLibraryItem(item: LibraryItem, sync: Boolean = true, persist: Boolean = true) {
         val updated = item.copy(mtime = now())
         _library.value = _library.value.filterNot { it.id == item.id } + updated
         scope.launch {
-            writeCache("library.json", ListSerializer(LibraryItem.serializer()), _library.value)
+            if (persist) writeCache("library.json", ListSerializer(LibraryItem.serializer()), _library.value)
             val session = _session.value
             if (sync && session != null) {
                 // Retry once: a dropped request would lose the user's place.
@@ -263,8 +263,13 @@ class Repository(
             timeWatched = (if (sameVideo) item.state.timeWatched else 0) + watchedDeltaMs,
             overallTimeWatched = item.state.overallTimeWatched + watchedDeltaMs,
         )
-        saveLibraryItem(item.copy(state = state, temp = item.temp && item.removed), sync)
+        // While playing, the whole library file is only rewritten once a minute (and on exit): it is big.
+        val persist = sync || System.currentTimeMillis() - lastLibraryWrite > 60_000
+        if (persist) lastLibraryWrite = System.currentTimeMillis()
+        saveLibraryItem(item.copy(state = state, temp = item.temp && item.removed), sync, persist)
     }
+
+    private var lastLibraryWrite = 0L
 
     /**
      * Finished a video. Movies leave "Continue watching"; a series moves on to the

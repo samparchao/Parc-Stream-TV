@@ -274,8 +274,9 @@ fun PlayerScreen(screen: Screen.Player) {
         var ticks = 0
         while (true) {
             delay(500)
-            position = controller.position
             ticks++
+            // Moving the seek bar recomposes the whole screen, so while it is hidden update once a second.
+            if (overlay || menu != MenuKind.None || !controller.playing || ticks % 2 == 0) position = controller.position
             if (ticks % 20 == 0 && controller.playing) save(false)
             if (overlay && menu == MenuKind.None && controller.playing && System.currentTimeMillis() - lastKey > 5000) overlay = false
             if (sleepAt != 0L && System.currentTimeMillis() >= sleepAt) {
@@ -366,7 +367,11 @@ fun PlayerScreen(screen: Screen.Player) {
         // Subtitles are drawn by ExoPlayer's own view so they stay sharp.
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            update = { com.parcstream.tv.player.SubtitleStyle.apply(it, settings) },
+            update = { view ->
+                // Only when a setting changed: re-styling every recomposition makes the picture hitch.
+                val key = listOf(settings.subtitleSize, settings.subtitleColor, settings.subtitleLook, settings.subtitlePosition)
+                if (view.tag != key) { view.tag = key; com.parcstream.tv.player.SubtitleStyle.apply(view, settings) }
+            },
             factory = { ctx ->
                 androidx.media3.ui.SubtitleView(ctx).apply {
                     com.parcstream.tv.player.SubtitleStyle.apply(this, settings)
