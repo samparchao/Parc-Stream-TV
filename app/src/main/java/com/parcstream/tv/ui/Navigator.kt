@@ -47,8 +47,16 @@ class Navigator(start: Screen) {
     var tab by mutableStateOf(if (start.isTab) start else Screen.Home)
         private set
 
+    /** Tabs left behind, most recent last, so Back can return to them. */
+    private val history = ArrayDeque<Screen>()
+
     fun open(screen: Screen) {
         if (screen.isTab) {
+            if (screen != tab) {
+                history.remove(tab)
+                history.addLast(tab)
+                while (history.size > 8) history.removeFirst()
+            }
             stack.clear()
             stack.add(screen)
             tab = screen
@@ -64,13 +72,24 @@ class Navigator(start: Screen) {
         stack.add(screen)
     }
 
+    /** Goes back one step. False when there is nowhere left, i.e. the app would exit. */
     fun back(): Boolean {
         if (stack.size > 1) {
             stack.removeAt(stack.lastIndex)
             return true
         }
+        // From a tab: the tab you were on before, then Home.
+        val previous = history.removeLastOrNull()
+        if (previous != null) {
+            stack.clear()
+            stack.add(previous)
+            tab = previous
+            return true
+        }
         if (current != Screen.Home && current != Screen.Login) {
-            open(Screen.Home)
+            stack.clear()
+            stack.add(Screen.Home)
+            tab = Screen.Home
             return true
         }
         return false

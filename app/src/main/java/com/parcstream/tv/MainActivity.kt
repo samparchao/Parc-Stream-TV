@@ -12,6 +12,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.parcstream.tv.ui.AppModel
 import com.parcstream.tv.ui.LocalApp
@@ -43,7 +45,19 @@ private val TAB_ORDER = listOf(Screen.Home, Screen.Movies, Screen.Series, Screen
 @Composable
 private fun ParcRoot() {
     val nav = com.parcstream.tv.ui.app().navigator
-    BackHandler(enabled = nav.stack.size > 1) { nav.back() }
+    // Back steps through where you have been; leaving the app takes two presses.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var lastBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    BackHandler {
+        if (!nav.back()) {
+            val now = System.currentTimeMillis()
+            if (now - lastBack < 2000) (context as? android.app.Activity)?.finish()
+            else {
+                lastBack = now
+                android.widget.Toast.makeText(context, "Press back again to exit", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val model = com.parcstream.tv.ui.app()
     Box(Modifier.fillMaxSize()) {
     androidx.compose.animation.AnimatedContent(
