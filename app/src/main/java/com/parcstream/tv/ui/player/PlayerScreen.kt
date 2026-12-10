@@ -175,20 +175,32 @@ fun PlayerScreen(screen: Screen.Player) {
     }
     holder[0] = controller
 
-    // Remembered audio/subtitle language for this show, then the global subtitle default.
+    // Audio and subtitles: what this show remembers, else your language (Settings).
+    var wantExternal by remember(controller) { mutableStateOf<String?>(null) }
+    var externalsVersion by remember(controller) { mutableIntStateOf(0) }
     DisposableEffect(controller) {
         var applied = false
         controller.trackListener = {
             if (!applied && controller.audioTracks.isNotEmpty()) {
                 applied = true
+                val lang = settings.language
                 val remembered = if (settings.rememberTracks) repo.prefs.showTracks(screen.meta.id) else null
-                val wantAudio = remembered?.audio ?: settings.language
-                val audioMatches = controller.audioTracks.any { it.language == wantAudio }
-                if (audioMatches) controller.audioTracks.firstOrNull { it.language == wantAudio && !it.selected }?.let { controller.selectAudio(it.id) }
-                // Audio in another language and nothing chosen for subtitles: show them in the preferred one.
-                val needSubs = remembered == null && settings.subtitleLanguage == null && !audioMatches && controller.audioTracks.any { it.language != null }
-                val subLang = remembered?.subtitles ?: (settings.subtitleLanguage ?: settings.language.takeIf { needSubs }).takeIf { remembered?.subtitlesOff != true }
-                if (subLang != null) controller.textTracks.firstOrNull { it.language == subLang }?.let { controller.selectText(it.id) }
+                val audioLang = remembered?.audio ?: lang
+                val audioPick = controller.audioTracks.firstOrNull { com.parcstream.tv.domain.Languages.trackIs(it.language, it.label, audioLang) }
+                if (audioPick != null && !audioPick.selected) controller.selectAudio(audioPick.id)
+                // Is the sound in a language we know and isn't yours? Then subtitles are needed.
+                val audioKnown = controller.audioTracks.any { it.language != null }
+                val wantSubs = remembered?.subtitlesOff != true && when {
+                    remembered?.subtitles != null -> true
+                    settings.subtitleMode == 2 -> false
+                    settings.subtitleMode == 1 -> true
+                    else -> audioPick == null && audioKnown
+                }
+                if (wantSubs) {
+                    val subLang = remembered?.subtitles ?: lang
+                    val embedded = controller.textTracks.firstOrNull { com.parcstream.tv.domain.Languages.trackIs(it.language, it.label, subLang) }
+                    if (embedded != null) controller.selectText(embedded.id) else wantExternal = subLang
+                }
             }
         }
         onDispose { controller.trackListener = null }
@@ -211,6 +223,15 @@ fun PlayerScreen(screen: Screen.Player) {
             runCatching { repo.addonClient.subtitles(addon, type, videoId, fileParams) }.getOrDefault(emptyList())
         }
         controller.setExternalSubtitles(found)
+        externalsVersion++
+    }
+
+    // No subtitle of the wanted language inside the file: take one from the add-ons once they have answered.
+    LaunchedEffect(wantExternal, externalsVersion) {
+        val lang = wantExternal ?: return@LaunchedEffect
+        if (controller.externalOptions.isEmpty()) return@LaunchedEffect
+        wantExternal = null
+        controller.externalOptions.firstOrNull { iso3(it.lang) == lang }?.let { controller.useExternalSubtitle(it) }
     }
 
     // Where the intro and the credits are: SkipDB, then what this TV has learned about the show.
@@ -448,9 +469,9 @@ fun PlayerScreen(screen: Screen.Player) {
             TrackMenu(
                 kind = menu,
                 onKind = { menu = it },
-                audio = controller.audioTracks,
-                text = controller.textTracks,
-                externalLabels = controller.externalOptions.map { it.lang to it },
+                audio = controller.audioTracks.sortedBy { if (com.parcstream.tv.domain.Languages.trackIs(it.language, it.label, settings.language)) 0 else 1 },
+                text = controller.textTracks.sortedBy { if (com.parcstream.tv.domain.Languages.trackIs(it.language, it.label, settings.language)) 0 else 1 },
+                externalLabels = controller.externalOptions.sortedBy { if (iso3(it.lang) == settings.language) 0 else 1 }.map { it.lang to it },
                 speed = controller.speed,
                 audioDelayMs = controller.audioDelayMs,
                 subtitleDelayMs = controller.subtitleDelayMs,

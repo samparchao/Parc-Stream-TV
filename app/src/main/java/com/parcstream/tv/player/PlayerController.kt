@@ -164,7 +164,10 @@ class PlayerController(
             .build()
             .also { it.addListener(this) }
         // Subtitles start off; the matching language is switched on once tracks are known.
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .setPreferredAudioLanguage(settings.language)
+            .build()
 
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         load(initial, startMs ?: 0L)

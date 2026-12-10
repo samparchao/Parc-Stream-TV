@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private val TAB_ORDER = listOf(Screen.Home, Screen.Movies, Screen.Series, Screen.NewThisWeek, Screen.MyList, Screen.Search, Screen.Settings)
+
 @Composable
 private fun ParcRoot() {
     val nav = com.parcstream.tv.ui.app().navigator
@@ -48,12 +50,22 @@ private fun ParcRoot() {
         targetState = nav.current,
         contentKey = { it.key },
         transitionSpec = {
+            val from = TAB_ORDER.indexOf(initialState)
+            val to = TAB_ORDER.indexOf(targetState)
+            val ease = androidx.compose.animation.core.FastOutSlowInEasing
             if (targetState is Screen.Player || initialState is Screen.Player) {
                 androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+            } else if (from >= 0 && to >= 0 && from != to) {
+                // Moving between tabs: the new page slides in from the side you are heading to.
+                val dir = if (to > from) 1 else -1
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(340, 60, ease)) +
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(420, easing = ease)) { dir * it / 7 }) togetherWith
+                    (androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
+                        androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(420, easing = ease)) { -dir * it / 7 })
             } else {
-                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, 60)) +
-                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(240, 60), initialScale = 0.98f)) togetherWith
-                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(300, 60, ease)) +
+                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(300, 60, ease), initialScale = 0.96f)) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
             }
         },
         modifier = Modifier.fillMaxSize().background(Parc.Background),

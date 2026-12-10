@@ -27,7 +27,9 @@ data class Settings(
     val checkUpdates: Boolean = true,
     /** Preferred language for streams, audio and subtitles (ISO 639-2). */
     val language: String = "eng",
-    /** ISO 639-2 code such as "eng"; null = subtitles off unless the show remembers one. */
+    /** 0 = Auto (only when the sound isn't in your language), 1 = always on, 2 = off. */
+    val subtitleMode: Int = 0,
+    /** Unused; kept so saved settings still load. */
     val subtitleLanguage: String? = null,
     /** Subtitle text size in percent. */
     val subtitleSize: Int = 100,

@@ -145,8 +145,20 @@ fun SettingsScreen() {
                 SettingRow(
                     "Language",
                     onClick = { change { it.copy(language = com.parcstream.tv.domain.Languages.next(it.language)) } },
-                    description = "Streams in this language come first, and it is picked for audio when a file has several. If the audio is in another language, subtitles turn on in this one.",
+                    description = "Your language for streams, audio and subtitles. Streams in it come first, its audio track is picked when a file has several, and subtitles use it.",
                     value = com.parcstream.tv.domain.Languages.name(settings.language),
+                )
+            }
+            item {
+                SettingRow(
+                    "Subtitles",
+                    onClick = { change { it.copy(subtitleMode = (it.subtitleMode + 1) % 3) } },
+                    description = when (settings.subtitleMode) {
+                        1 -> "Always on, in your language."
+                        2 -> "Off unless you turn them on in the player."
+                        else -> "On only when the sound isn't in your language."
+                    },
+                    value = listOf("Auto", "Always", "Off")[settings.subtitleMode],
                 )
             }
             item {

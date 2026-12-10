@@ -20,6 +20,10 @@ object Languages {
         Lang("tur", "Turkish", "🇹🇷", listOf("turkish", "tur")),
     )
 
+    /** A track is in [iso3] if it says so, or says nothing but is labelled with the language's name ("English"). */
+    fun trackIs(language: String?, label: String, iso3: String): Boolean =
+        language == iso3 || (language == null && label.startsWith(name(iso3), ignoreCase = true))
+
     fun name(iso3: String?) = all.firstOrNull { it.iso3 == iso3 }?.name ?: "Off"
 
     /** The next language in the list, for the Settings row. */
