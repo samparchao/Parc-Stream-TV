@@ -2,7 +2,7 @@ name: Fire TV app
 
 # Builds the native app and produces an APK to sideload onto a Fire TV (for example with
 # the Downloader app). Every run uploads the APK as a workflow artifact, and every push to
-# main or claude/native-fire-tv publishes it as a release, which the app updates from.
+# main publishes it as a release, which the app updates from. Other branches only upload the APK.
 #
 # Builds are signed with one stable key so each update installs over the last one and keeps
 # your login. Without setup, a key is generated once and kept in the Actions cache. For a
@@ -91,10 +91,10 @@ jobs:
           path: parc-stream-*.apk
           if-no-files-found: error
           retention-days: 30
-      # Every push to main (or this branch) publishes a release, which is what the app's
+      # Every push to main publishes a release, which is what the app's
       # "Check for updates" and the Downloader link read. Tags publish under their own name.
       - name: Publish release
-        if: github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'claude/native-fire-tv'
+        if: github.ref_type == 'tag' || github.ref_name == 'main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

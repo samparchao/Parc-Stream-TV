@@ -25,6 +25,6 @@ Optional secrets `PARC_KEYSTORE_BASE64`, `PARC_KEYSTORE_PASSWORD`, `PARC_KEY_ALI
 
 ## Updating the app
 
-Every push to `main` (or `claude/native-fire-tv`) builds a signed APK and publishes it as a release.
+Every push to `main` builds a signed APK and publishes it as a release. Other branches only upload the APK as a build artifact.
 On the TV open **Settings → Check for updates** and install; the first time, Fire OS asks to allow the app to install apps.
 All builds use the same signing key, so updates install over the old version and keep you signed in.
