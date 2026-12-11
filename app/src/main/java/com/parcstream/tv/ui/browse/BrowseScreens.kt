@@ -145,8 +145,12 @@ fun BrowseScreen(screen: Screen, type: String) {
     var items by remember { mutableStateOf<List<MetaPreview>?>(null) }
     var exhausted by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
-    LaunchedEffect(source?.first?.transportUrl, source?.second?.id, genre) {
-        items = null; exhausted = false; loadingMore = false
+    var loadFailed by remember { mutableStateOf(false) }
+    var focusedMeta by remember { mutableStateOf<MetaPreview?>(null) }
+    val selection = "${source?.first?.transportUrl}|${source?.second?.id}|$genre"
+    val currentSelection by androidx.compose.runtime.rememberUpdatedState(selection)
+    LaunchedEffect(selection) {
+        items = null; exhausted = false; loadingMore = false; loadFailed = false; focusedMeta = null
         if (source == null) return@LaunchedEffect
         val extra = genre?.let { mapOf("genre" to it) } ?: emptyMap()
         val first = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
@@ -155,17 +159,21 @@ fun BrowseScreen(screen: Screen, type: String) {
     }
     suspend fun loadMore() {
         val current = items ?: return
-        if (source == null || exhausted || loadingMore) return
+        if (source == null || exhausted || loadingMore || loadFailed) return
+        val requested = selection
         loadingMore = true
         val extra = (genre?.let { mapOf("genre" to it) } ?: emptyMap()) + ("skip" to current.size.toString())
-        val more = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
+        val result = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }
+        // The catalog or genre changed while this page was loading: it belongs to the old selection, so drop it.
+        if (requested != currentSelection) return
+        loadingMore = false
+        val more = result.getOrNull()
+        if (more == null) { loadFailed = true; return }
         val known = current.map { it.id }.toHashSet()
         val fresh = more.filter { known.add(it.id) }
         if (fresh.isEmpty()) exhausted = true else items = current + fresh
-        loadingMore = false
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var focusedMeta by remember { mutableStateOf<MetaPreview?>(null) }
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
     val watchedIds by repo.seen.collectAsState()
     var showGrid by rememberSaveable(type) { mutableStateOf(false) }
@@ -204,6 +212,12 @@ fun BrowseScreen(screen: Screen, type: String) {
             items!!.isEmpty() -> CenterMessage("Nothing here.")
             else -> {
                 FocusInfo(focusedMeta ?: items!!.firstOrNull())
+                if (loadFailed) {
+                    Row(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Couldn't load more titles.", style = Type.body, color = Parc.TextMuted)
+                        Chip("Retry", false) { loadFailed = false; scope.launch { loadMore() } }
+                    }
+                }
                 PosterGrid(items!!, gridState, progress, watchedIds, onFocus = { focusedMeta = it }, onEnd = { scope.launch { loadMore() } })
             }
         }
