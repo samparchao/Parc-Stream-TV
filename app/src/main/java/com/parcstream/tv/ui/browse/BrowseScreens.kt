@@ -56,7 +56,7 @@ import com.parcstream.tv.ui.theme.Type
 private fun FocusInfo(meta: MetaPreview?, modifier: Modifier = Modifier) {
     val app = app()
     val addons by app.repository.addons.collectAsState()
-    val full by produceState(meta, meta?.id) {
+    val full by produceState(meta, meta) {
         value = meta
         if (meta != null && (meta.description == null || meta.imdbRating == null)) {
             app.repository.catalogs.meta(addons, meta.type, meta.id)?.let { f ->
@@ -148,30 +148,42 @@ fun BrowseScreen(screen: Screen, type: String) {
     var loadFailed by remember { mutableStateOf(false) }
     var focusedMeta by remember { mutableStateOf<MetaPreview?>(null) }
     val selection = "${source?.first?.transportUrl}|${source?.second?.id}|$genre"
-    val currentSelection by androidx.compose.runtime.rememberUpdatedState(selection)
+    // Bumped on every selection change, so a page requested for an earlier selection is dropped even when you switch back to it.
+    val generation = remember { IntArray(1) }
+    // How far into the add-on's own list we are: "skip" counts what it sent, not what survived de-duplication.
+    val rawOffset = remember { IntArray(1) }
     LaunchedEffect(selection) {
-        items = null; exhausted = false; loadingMore = false; loadFailed = false; focusedMeta = null
+        generation[0]++
+        items = null; exhausted = false; loadingMore = false; loadFailed = false; focusedMeta = null; rawOffset[0] = 0
         if (source == null) return@LaunchedEffect
         val extra = genre?.let { mapOf("genre" to it) } ?: emptyMap()
         val first = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
+        rawOffset[0] = first.size
         items = first
         if (first.isEmpty() || !source.second.supportsSkip) exhausted = true
     }
     suspend fun loadMore() {
-        val current = items ?: return
-        if (source == null || exhausted || loadingMore || loadFailed) return
-        val requested = selection
+        if (items == null || source == null || exhausted || loadingMore || loadFailed) return
+        val mine = generation[0]
         loadingMore = true
-        val extra = (genre?.let { mapOf("genre" to it) } ?: emptyMap()) + ("skip" to current.size.toString())
-        val result = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }
-        // The catalog or genre changed while this page was loading: it belongs to the old selection, so drop it.
-        if (requested != currentSelection) return
+        var overlapping = 0
+        while (true) {
+            val extra = (genre?.let { mapOf("genre" to it) } ?: emptyMap()) + ("skip" to rawOffset[0].toString())
+            val result = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }
+            // The selection changed while this page was loading: it belongs to the old one, so drop it.
+            if (mine != generation[0]) return
+            val more = result.getOrNull()
+            if (more == null) { loadFailed = true; break }
+            if (more.isEmpty()) { exhausted = true; break }
+            rawOffset[0] += more.size
+            val current = items ?: break
+            val known = current.map { it.id }.toHashSet()
+            val fresh = more.filter { known.add(it.id) }
+            if (fresh.isNotEmpty()) { items = current + fresh; break }
+            // A page of titles we already have: move on, but give up if the add-on keeps repeating itself (it may ignore "skip").
+            if (++overlapping >= 3) { exhausted = true; break }
+        }
         loadingMore = false
-        val more = result.getOrNull()
-        if (more == null) { loadFailed = true; return }
-        val known = current.map { it.id }.toHashSet()
-        val fresh = more.filter { known.add(it.id) }
-        if (fresh.isEmpty()) exhausted = true else items = current + fresh
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
