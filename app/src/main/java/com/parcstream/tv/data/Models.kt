@@ -46,6 +46,7 @@ data class ManifestCatalog(
     /** A catalog the home screen can show as-is (nothing like a search query is required). */
     val isBoardCatalog: Boolean get() = required().isEmpty()
     val supportsSearch: Boolean get() = "search" in supported()
+    val supportsSkip: Boolean get() = "skip" in supported()
     val supportsGenre: Boolean get() = "genre" in supported()
     val genres: List<String> get() = extra?.firstOrNull { it.name == "genre" }?.options ?: emptyList()
 }
@@ -144,6 +145,16 @@ data class Video(
 @Serializable
 data class MetaBehaviorHints(val defaultVideoId: String? = null)
 
+/** Cast and crew as Cinemeta's "app_extras" gives them: the full list, with a photo and the character played. */
+@Serializable
+data class ExtraPerson(val name: String = "", val character: String? = null, val photo: String? = null)
+
+@Serializable
+data class MetaExtras(
+    val cast: List<ExtraPerson>? = null,
+    val directors: List<ExtraPerson>? = null,
+)
+
 @Serializable
 data class Meta(
     val id: String,
@@ -162,6 +173,7 @@ data class Meta(
     val videos: List<Video>? = null,
     val trailerStreams: List<TrailerStream>? = null,
     val behaviorHints: MetaBehaviorHints? = null,
+    @kotlinx.serialization.SerialName("app_extras") val appExtras: MetaExtras? = null,
 ) {
     val year: String? get() = releaseInfo?.take(4)?.takeIf { it.all(Char::isDigit) }
 

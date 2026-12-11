@@ -91,8 +91,13 @@ fun DetailsScreen(screen: Screen.Details) {
     val started = item != null && item.state.timeOffset > 1000
 
     val people = remember(meta?.id) {
+        // app_extras has the whole cast with photos; the plain cast list is short, so it only adds names that are missing.
         buildList {
-            meta?.director.orEmpty().forEach { add(CastMember(it, "Director")) }
+            val extras = meta?.appExtras
+            val directors = extras?.directors.orEmpty().filter { it.name.isNotBlank() }
+            if (directors.isNotEmpty()) directors.forEach { add(CastMember(it.name, "Director", it.photo)) }
+            else meta?.director.orEmpty().forEach { add(CastMember(it, "Director")) }
+            extras?.cast.orEmpty().filter { it.name.isNotBlank() }.forEach { add(CastMember(it.name, it.character?.takeIf { c -> c.isNotBlank() }, it.photo)) }
             meta?.cast.orEmpty().forEach { add(CastMember(it, null)) }
         }.distinctBy { it.name }
     }

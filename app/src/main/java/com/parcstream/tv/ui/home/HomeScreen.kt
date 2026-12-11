@@ -145,9 +145,17 @@ fun HomeScreen() {
     val heroMeta by produceState(hero?.meta, hero) {
         value = hero?.meta
         val current = hero ?: return@produceState
-        if (current.meta.description == null) {
+        if (current.meta.description == null || current.meta.imdbRating == null) {
             repo.catalogs.meta(addons, current.meta.type, current.meta.id)?.let { full ->
-                value = full.toPreview().copy(poster = current.meta.poster ?: full.poster)
+                // The catalog entry stays the base; the details only fill what it lacks.
+                val m = current.meta
+                val f = full.toPreview()
+                value = m.copy(
+                    poster = m.poster ?: f.poster, posterShape = m.posterShape ?: f.posterShape, background = m.background ?: f.background,
+                    logo = m.logo ?: f.logo, description = m.description ?: f.description, releaseInfo = m.releaseInfo ?: f.releaseInfo,
+                    imdbRating = m.imdbRating ?: f.imdbRating, runtime = m.runtime ?: f.runtime, genres = m.genres ?: f.genres,
+                    trailerStreams = m.trailerStreams ?: f.trailerStreams,
+                )
             }
         }
     }

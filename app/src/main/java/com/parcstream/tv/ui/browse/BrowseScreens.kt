@@ -1,6 +1,7 @@
 package com.parcstream.tv.ui.browse
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.layout.height
+import com.parcstream.tv.ui.components.Facts
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -47,9 +51,47 @@ import com.parcstream.tv.ui.home.toPreview
 import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 
+/** Title, rating and description of the poster under focus, so browsing always shows what you're looking at. */
 @Composable
-private fun PosterGrid(items: List<MetaPreview>, state: LazyGridState, progress: Map<String, Float>, watched: Set<String>, modifier: Modifier = Modifier) {
+private fun FocusInfo(meta: MetaPreview?, modifier: Modifier = Modifier) {
     val app = app()
+    val addons by app.repository.addons.collectAsState()
+    val full by produceState(meta, meta) {
+        value = meta
+        if (meta != null && (meta.description == null || meta.imdbRating == null)) {
+            app.repository.catalogs.meta(addons, meta.type, meta.id)?.let { f ->
+                value = meta.copy(description = meta.description ?: f.description, imdbRating = meta.imdbRating ?: f.imdbRating, runtime = meta.runtime ?: f.runtime, genres = meta.genres ?: f.genres)
+            }
+        }
+    }
+    val shown = full
+    androidx.compose.foundation.layout.Box(modifier.fillMaxWidth().height(96.dp).padding(horizontal = ScreenPadding)) {
+        if (shown != null) {
+            Column {
+                Text(shown.name, style = Type.title, color = Parc.Text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Facts(shown, null, Modifier.padding(top = 4.dp))
+                shown.description?.let {
+                    Text(it, style = Type.body, color = Parc.TextMuted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).fillMaxWidth(0.7f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosterGrid(
+    items: List<MetaPreview>,
+    state: LazyGridState,
+    progress: Map<String, Float>,
+    watched: Set<String>,
+    modifier: Modifier = Modifier,
+    onFocus: (MetaPreview) -> Unit = {},
+    onEnd: () -> Unit = {},
+) {
+    val app = app()
+    // Near the bottom: ask for the next page.
+    val nearEnd by remember(state, items.size) { derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 24 } }
+    LaunchedEffect(nearEnd, items.size) { if (nearEnd && items.isNotEmpty()) onEnd() }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(PosterWidth + 8.dp),
         state = state,
@@ -59,7 +101,7 @@ private fun PosterGrid(items: List<MetaPreview>, state: LazyGridState, progress:
         modifier = modifier.fillMaxSize(),
     ) {
         items(items, key = { it.id }) { meta ->
-            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched)
+            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched, onFocus = { onFocus(meta) })
         }
     }
 }
@@ -99,12 +141,51 @@ fun BrowseScreen(screen: Screen, type: String) {
     var genre by rememberSaveable(type) { mutableStateOf<String?>(null) }
     val source = sources.getOrNull(sourceIndex.coerceIn(0, (sources.size - 1).coerceAtLeast(0)))
 
-    val items by produceState<List<MetaPreview>?>(null, source?.first?.transportUrl, source?.second?.id, genre) {
-        value = null
-        if (source == null) return@produceState
+    // Catalogs page with "skip": the first page loads at once, and more is added while you scroll down.
+    var items by remember { mutableStateOf<List<MetaPreview>?>(null) }
+    var exhausted by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var focusedMeta by remember { mutableStateOf<MetaPreview?>(null) }
+    val selection = "${source?.first?.transportUrl}|${source?.second?.id}|$genre"
+    // Bumped on every selection change, so a page requested for an earlier selection is dropped even when you switch back to it.
+    val generation = remember { IntArray(1) }
+    // How far into the add-on's own list we are: "skip" counts what it sent, not what survived de-duplication.
+    val rawOffset = remember { IntArray(1) }
+    LaunchedEffect(selection) {
+        generation[0]++
+        items = null; exhausted = false; loadingMore = false; loadFailed = false; focusedMeta = null; rawOffset[0] = 0
+        if (source == null) return@LaunchedEffect
         val extra = genre?.let { mapOf("genre" to it) } ?: emptyMap()
-        value = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
+        val first = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }.getOrDefault(emptyList())
+        rawOffset[0] = first.size
+        items = first
+        if (first.isEmpty() || !source.second.supportsSkip) exhausted = true
     }
+    suspend fun loadMore() {
+        if (items == null || source == null || exhausted || loadingMore || loadFailed) return
+        val mine = generation[0]
+        loadingMore = true
+        var overlapping = 0
+        while (true) {
+            val extra = (genre?.let { mapOf("genre" to it) } ?: emptyMap()) + ("skip" to rawOffset[0].toString())
+            val result = runCatching { repo.catalogs.catalog(source.first, type, source.second.id, extra) }
+            // The selection changed while this page was loading: it belongs to the old one, so drop it.
+            if (mine != generation[0]) return
+            val more = result.getOrNull()
+            if (more == null) { loadFailed = true; break }
+            if (more.isEmpty()) { exhausted = true; break }
+            rawOffset[0] += more.size
+            val current = items ?: break
+            val known = current.map { it.id }.toHashSet()
+            val fresh = more.filter { known.add(it.id) }
+            if (fresh.isNotEmpty()) { items = current + fresh; break }
+            // A page of titles we already have: move on, but give up if the add-on keeps repeating itself (it may ignore "skip").
+            if (++overlapping >= 3) { exhausted = true; break }
+        }
+        loadingMore = false
+    }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
     val watchedIds by repo.seen.collectAsState()
     var showGrid by rememberSaveable(type) { mutableStateOf(false) }
@@ -141,7 +222,16 @@ fun BrowseScreen(screen: Screen, type: String) {
             sources.isEmpty() -> CenterMessage("None of your add-ons have a $type catalog.")
             items == null -> CenterMessage("Loading…")
             items!!.isEmpty() -> CenterMessage("Nothing here.")
-            else -> PosterGrid(items!!, gridState, progress, watchedIds)
+            else -> {
+                FocusInfo(focusedMeta ?: items!!.firstOrNull())
+                if (loadFailed) {
+                    Row(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Couldn't load more titles.", style = Type.body, color = Parc.TextMuted)
+                        Chip("Retry", false) { loadFailed = false; scope.launch { loadMore() } }
+                    }
+                }
+                PosterGrid(items!!, gridState, progress, watchedIds, onFocus = { focusedMeta = it }, onEnd = { scope.launch { loadMore() } })
+            }
         }
     }
 }
@@ -319,12 +409,14 @@ private fun BrowseOverview(
     val app = app()
     val repo = app.repository
     val genreSource = sources.indexOfFirst { it.second.genres.isNotEmpty() }
+    var focusedMeta by remember { mutableStateOf<MetaPreview?>(null) }
     Column(Modifier.fillMaxSize()) {
         TopBar(screen, onOpen = app.navigator::open)
         if (sources.isEmpty()) {
             CenterMessage("None of your add-ons have a $type catalog.")
             return
         }
+        FocusInfo(focusedMeta)
         LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
             item(key = "jump") {
                 Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -353,8 +445,25 @@ private fun BrowseOverview(
                     if (loaded == null) {
                         Text(name, style = Type.rowTitle, color = Parc.TextMuted, modifier = Modifier.padding(start = ScreenPadding, top = 8.dp, bottom = 20.dp))
                     } else if (loaded.isNotEmpty()) {
-                        com.parcstream.tv.ui.components.CardRow(title = name, items = loaded.take(24), key = { it.id }, modifier = Modifier.padding(bottom = 6.dp)) { meta ->
-                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched)
+                        com.parcstream.tv.ui.components.CardRow(title = name, items = loaded, key = { it.id }, modifier = Modifier.padding(bottom = 6.dp)) { meta ->
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched, onFocus = { focusedMeta = meta })
+                        }
+                    }
+                }
+            }
+            // One row per genre, so there is always more to scroll through than the few top lists.
+            if (genreSource >= 0) {
+                val (gAddon, gCatalog) = sources[genreSource]
+                items(gCatalog.genres, key = { "genre/${gAddon.transportUrl}/${gCatalog.id}/$it" }) { g ->
+                    val list by produceState<List<MetaPreview>?>(null, gAddon.transportUrl, gCatalog.id, g) {
+                        value = runCatching { repo.catalogs.catalog(gAddon, type, gCatalog.id, mapOf("genre" to g)) }.getOrDefault(emptyList())
+                    }
+                    val loaded = list
+                    if (loaded == null) {
+                        Text(g, style = Type.rowTitle, color = Parc.TextMuted, modifier = Modifier.padding(start = ScreenPadding, top = 8.dp, bottom = 20.dp))
+                    } else if (loaded.isNotEmpty()) {
+                        com.parcstream.tv.ui.components.CardRow(title = g, items = loaded, key = { it.id }, modifier = Modifier.padding(bottom = 6.dp)) { meta ->
+                            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) }, progress = progress[meta.id] ?: 0f, watched = meta.id in watched, onFocus = { focusedMeta = meta })
                         }
                     }
                 }
