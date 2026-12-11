@@ -107,7 +107,7 @@ fun HeroBackdrop(
     }
 }
 
-/** Tag line, title, facts and description. [compact] hides the facts and description while browsing rows. */
+/** Tag line, title, facts and description. [compact] shortens the description to one line and hides the buttons while browsing rows. */
 @Composable
 fun HeroText(
     meta: MetaPreview,
@@ -133,27 +133,24 @@ fun HeroText(
             Text(tag.uppercase(), style = Type.tag, color = Parc.Accent, modifier = Modifier.padding(bottom = 6.dp))
         }
         Text(meta.name, style = Type.hero, color = Parc.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        AnimatedVisibility(
-            visible = !compact,
-            enter = fadeIn(tween(200)) + expandVertically(tween(250)),
-            exit = fadeOut(tween(150)) + shrinkVertically(tween(250)),
-        ) {
-            Column {
-                Facts(meta, qualityBadge, Modifier.padding(top = 8.dp))
-                meta.description?.let {
-                    Text(
-                        it,
-                        style = Type.body,
-                        color = Color(0xD9FFFFFF),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-                if (buttons != null) {
-                    Box(Modifier.padding(top = 16.dp)) { buttons() }
-                }
-            }
+        // Rating and description stay visible on every row; only the buttons fold away while browsing.
+        Facts(meta, qualityBadge, Modifier.padding(top = 8.dp))
+        meta.description?.let {
+            Text(
+                it,
+                style = Type.body,
+                color = Color(0xD9FFFFFF),
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (buttons != null) {
+            AnimatedVisibility(
+                visible = !compact,
+                enter = fadeIn(tween(200)) + expandVertically(tween(250)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(250)),
+            ) { Box(Modifier.padding(top = 16.dp)) { buttons() } }
         }
     }
     }

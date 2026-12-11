@@ -145,9 +145,9 @@ fun HomeScreen() {
     val heroMeta by produceState(hero?.meta, hero) {
         value = hero?.meta
         val current = hero ?: return@produceState
-        if (current.meta.description == null) {
+        if (current.meta.description == null || current.meta.imdbRating == null) {
             repo.catalogs.meta(addons, current.meta.type, current.meta.id)?.let { full ->
-                value = full.toPreview().copy(poster = current.meta.poster ?: full.poster)
+                value = full.toPreview().copy(poster = current.meta.poster ?: full.poster, description = current.meta.description ?: full.description, imdbRating = current.meta.imdbRating ?: full.imdbRating)
             }
         }
     }

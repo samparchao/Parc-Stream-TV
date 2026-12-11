@@ -15,7 +15,7 @@ object People {
     private val cache = LruCache<String, PersonInfo>(300)
     private val missing = PersonInfo(null, null, null)
 
-    private val ROLE = Regex("actor|actress|director|filmmaker|comedian|screenwriter|producer|presenter|singer|musician|rapper|model|voice", RegexOption.IGNORE_CASE)
+    private val ROLE = Regex("actor|actress|director|filmmaker|comedian|screenwriter|producer|presenter|singer|musician|rapper|model|voice|star|performer|entertainer|personality|host|stunt|artist|screenwriter|cinematographer|composer", RegexOption.IGNORE_CASE)
 
     /** Never throws. A wrong guess is worse than no photo, so only people whose description fits are used. */
     suspend fun info(name: String): PersonInfo {
