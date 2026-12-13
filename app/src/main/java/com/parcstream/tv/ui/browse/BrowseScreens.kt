@@ -2,9 +2,8 @@ package com.parcstream.tv.ui.browse
 
 import android.content.Intent
 import android.speech.RecognizerIntent
-import android.view.KeyEvent
+import android.text.InputType
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -366,7 +365,7 @@ fun SearchScreen() {
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.Search, onOpen = app.navigator::open)
         Row(Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp).fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SearchField(query, onChange = { query = it }, onSearch = { run(query) })
+            SearchField(query, onChange = { query = it }, onSearch = { run(it) })
             if (supportsDictation) {
                 Chip("Dictate", false) {
                     try {
@@ -380,10 +379,8 @@ fun SearchScreen() {
             }
             if (query.isNotEmpty()) Chip("Clear text", false) { run("") }
         }
-        if (!supportsDictation) {
-            Text("For voice input, open the keyboard here, then use your phone’s keyboard mic in the Fire TV app.",
-                style = Type.small, color = Parc.TextMuted, modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp))
-        }
+        Text("If the keyboard shows a microphone, hold the remote’s voice button to dictate a title.",
+            style = Type.small, color = Parc.TextMuted, modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp))
         val list = results
         when {
             submitted.length < 2 -> LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
@@ -415,7 +412,7 @@ fun SearchScreen() {
 }
 
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
+private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: (String) -> Unit) {
     val change by rememberUpdatedState(onChange)
     val submit by rememberUpdatedState(onSearch)
     var focused by remember { mutableStateOf(false) }
@@ -426,43 +423,26 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () 
             .border(2.dp, if (focused) Parc.Focus else Parc.Surface, shape)
             .padding(horizontal = 16.dp),
         factory = { context ->
-            val keyboard = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
             EditText(context).apply {
                 background = null
                 setPadding(0, 0, 0, 0)
+                // Let the system keyboard own the text session, including voice composition.
+                id = android.R.id.edit
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL
                 setSingleLine(true)
                 textSize = 14f
                 hint = "Search movies and series"
                 setTextColor(Parc.Text.toArgb())
                 setHintTextColor(Parc.TextDim.toArgb())
-                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                imeOptions = EditorInfo.IME_ACTION_DONE
                 isSaveEnabled = false
-                showSoftInputOnFocus = false
-                setOnFocusChangeListener { _, active ->
-                    focused = active
-                    if (!active) keyboard.hideSoftInputFromWindow(windowToken, 0)
-                }
-                // Open only after OK is released so it cannot also select the first IME key.
-                var opening = false
-                setOnKeyListener { _, code, event ->
-                    if (code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER &&
-                        code != KeyEvent.KEYCODE_NUMPAD_ENTER) return@setOnKeyListener false
-                    if (event.action == KeyEvent.ACTION_DOWN) opening = true
-                    if (event.action == KeyEvent.ACTION_UP && opening && !event.isCanceled) {
-                        opening = false
-                        post { if (hasFocus()) keyboard.showSoftInput(this, 0) }
+                setOnFocusChangeListener { _, active -> focused = active }
+                setOnEditorActionListener { editor, action, _ ->
+                    if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_SEARCH) {
+                        submit(editor.text.toString())
                     }
-                    true
-                }
-                setOnClickListener { keyboard.showSoftInput(this, 0) }
-                setOnEditorActionListener { _, action, _ ->
-                    if (action != EditorInfo.IME_ACTION_SEARCH && action != EditorInfo.IME_ACTION_DONE) {
-                        false
-                    } else {
-                        keyboard.hideSoftInputFromWindow(windowToken, 0)
-                        submit()
-                        true
-                    }
+                    // Keep the native Done and D-pad behavior, including keyboard dismissal.
+                    false
                 }
                 doAfterTextChanged { change(it.toString()) }
             }
