@@ -66,17 +66,11 @@ import kotlinx.coroutines.delay
 private const val COUNTDOWN_NOTE = "Press OK to play"
 
 @Composable
-fun StreamsScreen(screen: Screen.Streams) {
+internal fun rankedStreams(vm: StreamsState, videoId: String, type: String, showId: String, runtimeText: String?): StreamRanking.Ranked {
     val app = app()
     val repo = app.repository
     val addons by repo.addons.collectAsState()
     val settings by repo.prefs.settings.collectAsState()
-    val library by repo.library.collectAsState()
-
-    val videoId = screen.video?.id ?: screen.meta.id
-    val type = screen.meta.type
-    val vm = remember(videoId) { StreamsState() }
-
     // Ask every stream add-on at once; show whatever has arrived as soon as the first answers.
     LaunchedEffect(videoId, addons) {
         repo.cachedStreams(videoId)?.let { vm.groups = it; vm.loading = false; return@LaunchedEffect }
@@ -101,22 +95,37 @@ fun StreamsScreen(screen: Screen.Streams) {
         vm.loading = false
     }
 
+    val measured = repo.prefs.measuredMbps
+    val connection = settings.connectionMbps ?: measured
+    val runtime = StreamRanking.parseRuntime(runtimeText)
+    val displayHdr = remember { com.parcstream.tv.player.DeviceCapabilities.hdrTypes(app.context) }
+    return remember(vm.groups, settings, connection, runtime) {
+        StreamRanking.rank(
+            vm.groups,
+            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language),
+            StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(showId)),
+        )
+    }
+}
+
+@Composable
+fun StreamsScreen(screen: Screen.Streams) {
+    val app = app()
+    val repo = app.repository
+    val addons by repo.addons.collectAsState()
+    val settings by repo.prefs.settings.collectAsState()
+    val library by repo.library.collectAsState()
+
+    val videoId = screen.video?.id ?: screen.meta.id
+    val type = screen.meta.type
+    val vm = remember(videoId) { StreamsState() }
+
     val meta by androidx.compose.runtime.produceState<Meta?>(repo.catalogs.cachedMeta(type, screen.meta.id), screen.meta.id) {
         value = repo.catalogs.meta(addons, type, screen.meta.id) ?: value
     }
 
     val item = remember(library) { library.firstOrNull { it.id == screen.meta.id } }
-    val measured = repo.prefs.measuredMbps
-    val connection = settings.connectionMbps ?: measured
-    val runtime = StreamRanking.parseRuntime(meta?.runtime ?: screen.meta.runtime)
-    val displayHdr = remember { com.parcstream.tv.player.DeviceCapabilities.hdrTypes(app.context) }
-    val ranked = remember(vm.groups, settings, connection, runtime) {
-        StreamRanking.rank(
-            vm.groups,
-            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language),
-            StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(screen.meta.id)),
-        )
-    }
+    val ranked = rankedStreams(vm, videoId, type, screen.meta.id, meta?.runtime ?: screen.meta.runtime)
     val picks = remember(ranked) { StreamRanking.pickOptions(ranked.ranked) }
     val allChoices = remember(ranked) { StreamRanking.describeAll(ranked.ranked) }
 
@@ -130,11 +139,8 @@ fun StreamsScreen(screen: Screen.Streams) {
 
     // Countdown: starts once every add-on has answered and stops the moment anyone moves.
     val best = picks.best
-    // Following on from an episode: no countdown, go as soon as the add-ons have answered (or after 4 s).
-    var impatient by remember(videoId) { mutableStateOf(false) }
-    LaunchedEffect(videoId) { if (screen.instant) { delay(4000); impatient = true } }
-    val counting = settings.autoStart && screen.autoPlay && best != null && (!vm.loading || (screen.instant && impatient)) && !vm.stopped
-    var remaining by remember(videoId) { mutableIntStateOf(if (screen.instant) 0 else settings.countdownSeconds) }
+    val counting = settings.autoStart && screen.autoPlay && best != null && !vm.loading && !vm.stopped
+    var remaining by remember(videoId) { mutableIntStateOf(settings.countdownSeconds) }
     LaunchedEffect(counting, remaining) {
         if (!counting) return@LaunchedEffect
         if (remaining <= 0) {

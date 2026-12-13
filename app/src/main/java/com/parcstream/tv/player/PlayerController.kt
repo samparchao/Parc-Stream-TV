@@ -4,7 +4,6 @@ import android.app.Activity
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -122,12 +121,28 @@ class PlayerController(
     private var externalSubtitles: List<Subtitle> = emptyList()
     private var chosenExternal: Subtitle? = null
 
-    val currentStream: Stream get() = current
     val position: Long get() = exo.currentPosition
+
+    private val playback = PlaybackState()
+
+    fun finishLoading() {
+        playback.loaded = true
+        updatePlayback()
+    }
+
+    private fun updatePlayback() {
+        exo.playWhenReady = playback.shouldPlay
+    }
+
+    fun setForeground(active: Boolean) {
+        playback.foreground = active
+        updatePlayback()
+        if (active) startedAt = System.currentTimeMillis() else stallStartedAt = 0L
+    }
 
     private val watchdog = object : Runnable {
         override fun run() {
-            checkHealth()
+            if (playback.foreground && playback.requested) checkHealth()
             meter.mbps?.let { if (it != reportedMbps) { reportedMbps = it; onThroughput(it) } }
             handler.postDelayed(this, 1000)
         }
@@ -178,7 +193,6 @@ class PlayerController(
             .setPreferredAudioLanguage(settings.language)
             .build()
 
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         load(initial, startMs ?: 0L)
         handler.postDelayed(watchdog, 1000)
     }
@@ -199,7 +213,6 @@ class PlayerController(
         }
         if (config != null) builder.setSubtitleConfigurations(listOf(config))
         exo.setMediaItem(builder.build(), positionMs.coerceAtLeast(0))
-        exo.playWhenReady = true
         exo.prepare()
     }
 
@@ -370,11 +383,11 @@ class PlayerController(
 
     // --- Controls ---------------------------------------------------------------------
 
-    fun togglePlay() { exo.playWhenReady = !exo.playWhenReady }
+    fun togglePlay() { if (playback.requested) pause() else resume() }
 
-    fun pause() { exo.playWhenReady = false }
+    fun pause() { playback.requested = false; updatePlayback() }
 
-    fun resume() { exo.playWhenReady = true }
+    fun resume() { playback.requested = true; updatePlayback() }
 
     fun seekBy(deltaMs: Long) {
         val before = exo.currentPosition
@@ -473,7 +486,7 @@ class PlayerController(
                 chosen.copy(url = android.net.Uri.fromFile(file).toString() + "?t=${System.currentTimeMillis()}")
             }.getOrNull()
             handler.post {
-                if (chosenExternal != chosen) return@post
+                if (background.isShutdown || chosenExternal != chosen) return@post
                 load(current, exo.currentPosition, shifted ?: chosen)
             }
         }
@@ -504,7 +517,6 @@ class PlayerController(
         handler.removeCallbacksAndMessages(null)
         exo.removeListener(this)
         exo.release()
-        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Back to the TV's normal refresh rate for the menus.
         DeviceCapabilities.setMode(activity, 0)
     }

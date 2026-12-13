@@ -52,8 +52,10 @@ import com.parcstream.tv.data.Meta
 import androidx.compose.runtime.produceState
 import com.parcstream.tv.domain.IntroOutro
 import com.parcstream.tv.domain.SkipSegments
-import com.parcstream.tv.domain.StreamRanking
-import com.parcstream.tv.player.DeviceCapabilities
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.parcstream.tv.ui.streams.StreamsState
+import com.parcstream.tv.ui.streams.rankedStreams
 import com.parcstream.tv.player.NextEpisode
 import com.parcstream.tv.player.StreamTools
 import kotlinx.coroutines.Dispatchers
@@ -134,14 +136,30 @@ fun PlayerScreen(screen: Screen.Player) {
         repo.saveProgress(screen.meta, videoId, pos, dur, delta, sync)
     }
 
+    var advancing by remember { mutableStateOf(false) }
     fun goNext(auto: Boolean) {
+        if (finishing || app.navigator.current != screen) return
         if (!auto && type == "series") holder[0]?.let { SkipSegments.learnCreditsExit(repo.prefs, screen.meta.id, it.position, it.durationMs) }
         finishing = true
         repo.markFinished(screen.meta, videoId, nextVideo?.id)
         if (nextVideo != null) {
             if (auto) unattendedEpisodes++
-            app.navigator.replace(Screen.Streams(screen.meta, nextVideo, instant = true))
+            holder[0]?.pause()
+            advancing = true
         } else {
+            app.navigator.back()
+        }
+    }
+
+    val handleEnd by rememberUpdatedState<() -> Unit> end@{
+        if (finishing || app.navigator.current != screen) return@end
+        if (settings.bingeWatching && nextVideo != null) {
+            if (settings.stillWatching && unattendedEpisodes >= 3) {
+                askStill = true
+            } else goNext(true)
+        } else {
+            finishing = true
+            repo.markFinished(screen.meta, videoId, null)
             app.navigator.back()
         }
     }
@@ -161,17 +179,7 @@ fun PlayerScreen(screen: Screen.Player) {
             onUserSeek = { from, to ->
                 if (type == "series" && screen.meta.id.startsWith("tt")) SkipSegments.learnSeek(repo.prefs, screen.meta.id, from, to)
             },
-            onEnded = {
-                if (settings.bingeWatching && nextVideo != null) {
-                    if (settings.stillWatching && unattendedEpisodes >= 3) {
-                        askStill = true
-                    } else goNext(true)
-                } else {
-                    finishing = true
-                    repo.markFinished(screen.meta, videoId, null)
-                    app.navigator.back()
-                }
-            },
+            onEnded = { handleEnd() },
         )
     }
     holder[0] = controller
@@ -256,17 +264,35 @@ fun PlayerScreen(screen: Screen.Player) {
         }
     }
 
-    // Fetch the start of the next episode ahead of time so it starts instantly.
-    var preloaded by remember(videoId) { mutableStateOf(false) }
-    val wantPreload = settings.preloadNext && settings.bingeWatching && nextVideo != null && !preloaded &&
+    // Keep the same lookup alive from preload through Play next, even while add-ons are answering.
+    var preload by remember(videoId) { mutableStateOf(false) }
+    val readyToPreload = settings.preloadNext && settings.bingeWatching && nextVideo != null &&
         NextEpisode.shouldPreload(position, controller.durationMs)
-    LaunchedEffect(wantPreload) {
-        if (!wantPreload || nextVideo == null) return@LaunchedEffect
-        preloaded = true
-        val runtime = StreamRanking.parseRuntime(meta?.runtime ?: screen.meta.runtime)
-        val displayHdr = DeviceCapabilities.hdrTypes(activity)
-        NextEpisode.pick(repo, addons, type, nextVideo, settings, controller.currentStream, runtime, screen.meta.id, displayHdr)
-            ?.let { controller.preload(it) }
+    LaunchedEffect(readyToPreload) { if (readyToPreload) preload = true }
+    if (nextVideo != null && (preload || advancing)) {
+        val lookup = remember(nextVideo.id) { StreamsState() }
+        val ranked = rankedStreams(lookup, nextVideo.id, type, screen.meta.id, meta?.runtime ?: screen.meta.runtime)
+        var impatient by remember(nextVideo.id) { mutableStateOf(false) }
+        LaunchedEffect(advancing) {
+            if (advancing) {
+                delay(4000)
+                impatient = true
+            }
+        }
+        LaunchedEffect(advancing, lookup.loading, impatient, ranked) {
+            val best = ranked.ranked.firstOrNull()?.stream
+            if (!NextEpisode.ready(lookup.loading, advancing && impatient, best != null)) return@LaunchedEffect
+            if (!advancing) {
+                best?.let { controller.preload(it) }
+            } else if (app.navigator.current == screen) {
+                if (best == null) {
+                    app.navigator.replace(Screen.Streams(screen.meta, nextVideo))
+                } else {
+                    repo.prefs.setLastStreamKey(screen.meta.id, best.behaviorHints?.bingeGroup ?: best.url)
+                    app.navigator.replace(Screen.Player(screen.meta, nextVideo, best, ranked.ranked.map { it.stream }, null))
+                }
+            }
+        }
     }
 
     // Progress every 10 s, position for the seek bar, overlay auto-hide, sleep timer, up-next.
@@ -279,7 +305,7 @@ fun PlayerScreen(screen: Screen.Player) {
             if (overlay || menu != MenuKind.None || !controller.playing || ticks % 2 == 0) position = controller.position
             if (ticks % 20 == 0 && controller.playing) save(false)
             if (overlay && menu == MenuKind.None && controller.playing && System.currentTimeMillis() - lastKey > 5000) overlay = false
-            if (sleepAt != 0L && System.currentTimeMillis() >= sleepAt) {
+            if (!finishing && sleepAt != 0L && System.currentTimeMillis() >= sleepAt) {
                 sleepAt = 0
                 save(true)
                 finishing = true
@@ -294,8 +320,15 @@ fun PlayerScreen(screen: Screen.Player) {
 
     DisposableEffect(controller) {
         onDispose {
-            save(true)
             controller.release()
+        }
+    }
+
+    LifecycleResumeEffect(controller) {
+        controller.setForeground(true)
+        onPauseOrDispose {
+            controller.setForeground(false)
+            save(true)
         }
     }
 
@@ -320,6 +353,11 @@ fun PlayerScreen(screen: Screen.Player) {
             askStill -> exit()
             else -> exit()
         }
+    }
+
+    if (advancing) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { LoadingDots() }
+        return
     }
 
     LaunchedEffect(toast) { if (toast != null) { delay(4000); toast = null } }
@@ -360,6 +398,7 @@ fun PlayerScreen(screen: Screen.Player) {
             factory = { ctx ->
                 SurfaceView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    keepScreenOn = true
                     controller.exo.setVideoSurfaceView(this)
                 }
             },
@@ -394,10 +433,9 @@ fun PlayerScreen(screen: Screen.Player) {
                 // Creeps towards 90%, slowing down, so it always looks like it's getting somewhere.
                 fill.animateTo(fill.value + (0.9f - fill.value) * 0.12f, androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.LinearEasing))
             }
-            controller.exo.pause()
             fill.animateTo(1f, androidx.compose.animation.core.tween(500, easing = androidx.compose.animation.core.FastOutSlowInEasing))
             loaderDone = true
-            if (message == null) controller.exo.play()
+            if (message == null) controller.finishLoading()
         }
         if (!loaderDone && message == null) {
             // Before the first picture: the show's logo filling up with colour, as in Stremio.
@@ -454,7 +492,7 @@ fun PlayerScreen(screen: Screen.Player) {
                         info?.hdr?.let { Badge(if (info.hdrSupported) it else "$it · not shown on this TV", accent = info.hdrSupported) }
                         info?.audio?.let { Badge(it + (info.channels?.let { c -> if (c == 6) " 5.1" else if (c == 8) " 7.1" else "" } ?: "") + if (info.passthrough) " · passthrough" else "") }
                         info?.frameRate?.let { Badge("%.3g fps".format(it)) }
-                        if (sleepAt != 0L) Badge("Sleep in ${((sleepAt - System.currentTimeMillis()) / 60000 + 1)} min")
+                        if (!finishing && sleepAt != 0L) Badge("Sleep in ${((sleepAt - System.currentTimeMillis()) / 60000 + 1)} min")
                     }
                     Spacer(Modifier.height(12.dp))
                     val dur = controller.durationMs
