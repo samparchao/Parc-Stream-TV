@@ -30,6 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.parcstream.tv.ui.Screen
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -68,6 +74,7 @@ fun <T> CardRow(
     key: (T) -> Any,
     modifier: Modifier = Modifier,
     itemSpacing: Dp = 10.dp,
+    initialIndex: Int = 0,
     item: @Composable (T) -> Unit,
 ) {
     val pivot = with(LocalDensity.current) { ScreenPadding.toPx() }
@@ -75,7 +82,7 @@ fun <T> CardRow(
         Text(title, style = Type.rowTitle, color = Parc.Text, modifier = Modifier.padding(start = ScreenPadding, bottom = 8.dp))
         CompositionLocalProvider(LocalBringIntoViewSpec provides remember(pivot) { PivotBringIntoViewSpec(pivot) }) {
             LazyRow(
-                state = rememberLazyListState(),
+                state = rememberLazyListState(initialIndex),
                 contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
             ) {
@@ -156,6 +163,11 @@ fun ContinueCard(
         onClick = onClick,
         onLongClick = onLongClick ?: { app.openTitleMenu(item.toPreview()) },
         modifier = modifier
+            .onPreviewKeyEvent { event ->
+                if (item.type != "series" || event.key != Key.Menu) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyUp) app.navigator.open(Screen.Details(item.toPreview(), episodesOnly = true))
+                true
+            }
             .size(width, 105.dp)
             .graphicsLayer { this.alpha = alpha }
             .onFocusChanged {
@@ -177,7 +189,9 @@ fun ContinueCard(
             modifier = Modifier.requiredSize(240.dp, 105.dp),
         )
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))))
-        if (badge != null) Badge(badge, Modifier.align(Alignment.TopStart).padding(7.dp), accent = true)
+        if (focused && item.type == "series") {
+            Badge("☰  Episodes", Modifier.align(Alignment.TopStart).padding(7.dp), accent = true)
+        } else if (badge != null) Badge(badge, Modifier.align(Alignment.TopStart).padding(7.dp), accent = true)
         Column(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 11.dp)) {
             Text(item.name, style = Type.bodyStrong, color = Parc.Text, maxLines = if (focused) 1 else 2, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull(

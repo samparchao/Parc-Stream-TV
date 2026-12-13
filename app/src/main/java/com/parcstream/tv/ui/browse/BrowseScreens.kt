@@ -1,5 +1,18 @@
 package com.parcstream.tv.ui.browse
 
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.widget.doAfterTextChanged
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -299,6 +312,22 @@ fun SearchScreen() {
         }
     }
 
+    // Request transcription only. Never launch a web search or the system assistant.
+    val dictation = remember {
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a movie or series title")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+    }
+    var supportsDictation by remember { mutableStateOf(dictation.resolveActivity(context.packageManager) != null) }
+    val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull { it.isNotBlank() }?.let { run(it) }
+        }
+    }
+
     // Search as you type: wait for a short pause so the keyboard (or voice dictation) can finish.
     LaunchedEffect(query) {
         if (query.trim() == submitted) return@LaunchedEffect
@@ -338,7 +367,22 @@ fun SearchScreen() {
         TopBar(Screen.Search, onOpen = app.navigator::open)
         Row(Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp).fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SearchField(query, onChange = { query = it }, onSearch = { run(query) })
-            Text("🎤 With the keyboard open, hold the remote's voice button and say a title: it types for you.", style = Type.small, color = Parc.TextDim, modifier = Modifier.weight(1f))
+            if (supportsDictation) {
+                Chip("Dictate", false) {
+                    try {
+                        dictate.launch(dictation)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        supportsDictation = false
+                    } catch (_: SecurityException) {
+                        supportsDictation = false
+                    }
+                }
+            }
+            if (query.isNotEmpty()) Chip("Clear text", false) { run("") }
+        }
+        if (!supportsDictation) {
+            Text("For voice input, open the keyboard here, then use your phone’s keyboard mic in the Fire TV app.",
+                style = Type.small, color = Parc.TextMuted, modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 6.dp))
         }
         val list = results
         when {
@@ -372,29 +416,65 @@ fun SearchScreen() {
 
 @Composable
 private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
-    androidx.compose.foundation.text.BasicTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
-        textStyle = Type.label.copy(color = Parc.Text),
-        cursorBrush = androidx.compose.ui.graphics.SolidColor(Parc.Accent),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSearch() }),
-        modifier = Modifier.fillMaxWidth(0.5f),
-        decorationBox = { inner ->
-            androidx.compose.foundation.layout.Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Parc.Surface, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                if (value.isEmpty()) Text("Search movies and series", style = Type.label, color = Parc.TextDim)
-                inner()
+    val change by rememberUpdatedState(onChange)
+    val submit by rememberUpdatedState(onSearch)
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    AndroidView(
+        modifier = Modifier.fillMaxWidth(0.5f).height(42.dp)
+            .background(Parc.Surface, shape)
+            .border(2.dp, if (focused) Parc.Focus else Parc.Surface, shape)
+            .padding(horizontal = 16.dp),
+        factory = { context ->
+            val keyboard = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            EditText(context).apply {
+                background = null
+                setPadding(0, 0, 0, 0)
+                setSingleLine(true)
+                textSize = 14f
+                hint = "Search movies and series"
+                setTextColor(Parc.Text.toArgb())
+                setHintTextColor(Parc.TextDim.toArgb())
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                isSaveEnabled = false
+                showSoftInputOnFocus = false
+                setOnFocusChangeListener { _, active ->
+                    focused = active
+                    if (!active) keyboard.hideSoftInputFromWindow(windowToken, 0)
+                }
+                // Open only after OK is released so it cannot also select the first IME key.
+                var opening = false
+                setOnKeyListener { _, code, event ->
+                    if (code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER &&
+                        code != KeyEvent.KEYCODE_NUMPAD_ENTER) return@setOnKeyListener false
+                    if (event.action == KeyEvent.ACTION_DOWN) opening = true
+                    if (event.action == KeyEvent.ACTION_UP && opening && !event.isCanceled) {
+                        opening = false
+                        post { if (hasFocus()) keyboard.showSoftInput(this, 0) }
+                    }
+                    true
+                }
+                setOnClickListener { keyboard.showSoftInput(this, 0) }
+                setOnEditorActionListener { _, action, _ ->
+                    if (action != EditorInfo.IME_ACTION_SEARCH && action != EditorInfo.IME_ACTION_DONE) {
+                        false
+                    } else {
+                        keyboard.hideSoftInputFromWindow(windowToken, 0)
+                        submit()
+                        true
+                    }
+                }
+                doAfterTextChanged { change(it.toString()) }
+            }
+        },
+        update = { field ->
+            if (field.text.toString() != value) {
+                field.setText(value)
+                field.setSelection(value.length)
             }
         },
     )
 }
-
 
 /** The front page of Movies / Series: genres to jump into, every catalogue as a row, "see all" for the grid. */
 @Composable

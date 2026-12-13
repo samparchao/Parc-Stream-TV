@@ -60,8 +60,10 @@ fun DetailsScreen(screen: Screen.Details) {
     val library by repo.library.collectAsState()
     val settings by repo.prefs.settings.collectAsState()
 
+    var fetched by remember { mutableStateOf(false) }
     val meta by produceState<Meta?>(repo.catalogs.cachedMeta(screen.meta.type, screen.meta.id), screen.meta.id) {
         value = repo.catalogs.meta(addons, screen.meta.type, screen.meta.id) ?: value
+        fetched = true
     }
     val preview: MetaPreview = meta?.toPreview() ?: screen.meta
     val item = remember(library) { library.firstOrNull { it.id == screen.meta.id } }
@@ -73,6 +75,22 @@ fun DetailsScreen(screen: Screen.Details) {
     val activeSeason = season ?: item?.state?.videoId?.let { id ->
         id.removePrefix("${screen.meta.id}:").split(":").firstOrNull()?.toIntOrNull()?.takeIf { it in seasons }
     } ?: seasons.firstOrNull { it != 0 } ?: seasons.firstOrNull()
+
+    val overrides by repo.prefs.overrides.collectAsState()
+    if (screen.episodesOnly) {
+        Column(Modifier.fillMaxSize().padding(top = 48.dp)) {
+            Text(preview.name, style = Type.rowTitle, color = Parc.Text,
+                modifier = Modifier.padding(start = ScreenPadding, bottom = 24.dp))
+            if (meta != null && seasons.isNotEmpty()) {
+                Episodes(meta!!, seasons, activeSeason, onSeason = { season = it }, overrides, focusCurrent = true) { video, fromStart ->
+                    app.navigator.open(Screen.Streams(preview, video, fromStart = fromStart))
+                }
+            } else {
+                CenterMessage(if (fetched) "No episodes available" else "Loading episodes…")
+            }
+        }
+        return
+    }
 
     val resume = item?.takeIf { it.inContinueWatching || it.state.videoId != null }
     val playRequester = remember { FocusRequester() }
@@ -86,7 +104,6 @@ fun DetailsScreen(screen: Screen.Details) {
     }
     LaunchedEffect(meta?.id) { runCatching { playRequester.requestFocus() } }
     val seenIds by repo.seen.collectAsState()
-    val overrides by repo.prefs.overrides.collectAsState()
     val isSeen = screen.meta.id in seenIds
     val started = item != null && item.state.timeOffset > 1000
 
@@ -182,13 +199,14 @@ private fun episodeButton(videoId: String?, id: String, resuming: Boolean): Stri
 }
 
 @Composable
-private fun Episodes(meta: Meta, seasons: List<Int>, activeSeason: Int?, onSeason: (Int) -> Unit, overrides: com.parcstream.tv.data.Overrides, onPlay: (Video, Boolean) -> Unit) {
+private fun Episodes(meta: Meta, seasons: List<Int>, activeSeason: Int?, onSeason: (Int) -> Unit, overrides: com.parcstream.tv.data.Overrides, focusCurrent: Boolean = false, onPlay: (Video, Boolean) -> Unit) {
     val app = app()
     val library by app.repository.library.collectAsState()
     val item = remember(library) { library.firstOrNull { it.id == meta.id } }
     if (seasons.size > 1) {
         LazyRow(
-            contentPadding = PaddingValues(horizontal = ScreenPadding),
+            state = rememberLazyListState(seasons.indexOf(activeSeason).coerceAtLeast(0)),
+            contentPadding = PaddingValues(horizontal = ScreenPadding, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(bottom = 8.dp),
         ) {
@@ -211,22 +229,34 @@ private fun Episodes(meta: Meta, seasons: List<Int>, activeSeason: Int?, onSeaso
         }
     }
     val episodes = if (activeSeason != null) meta.episodes(activeSeason) else emptyList()
-    CardRow(
-        title = if (activeSeason == 0) "Specials" else "Episodes",
-        items = episodes,
-        key = { it.id },
-        itemSpacing = 12.dp,
-    ) { video ->
-        val onThis = item?.state?.videoId == video.id
-        val watched = app.repository.isEpisodeWatched(meta, video) && overrides == overrides
-        val hasProgress = onThis && item != null && item.state.timeOffset > 1000
-        EpisodeCard(
-            video = video,
-            onClick = { onPlay(video, false) },
-            progress = if (hasProgress && item != null) item.progress else 0f,
-            watched = watched,
-            fallbackImage = Art.wide(meta.id, meta.background),
-            onLongClick = { app.openEpisodeMenu(meta.toPreview(), video, watched, hasProgress) { fromStart -> onPlay(video, fromStart) } },
-        )
+    val initial = if (focusCurrent) episodes.indexOfFirst { it.id == item?.state?.videoId }.coerceAtLeast(0) else 0
+    val focus = remember { FocusRequester() }
+    var needsFocus by remember { mutableStateOf(focusCurrent) }
+    androidx.compose.runtime.key(activeSeason) {
+        CardRow(
+            initialIndex = initial,
+            title = if (activeSeason == 0) "Specials" else "Episodes",
+            items = episodes,
+            key = { it.id },
+            itemSpacing = 12.dp,
+        ) { video ->
+            val target = focusCurrent && video.id == episodes[initial].id
+            if (target && needsFocus) LaunchedEffect(Unit) {
+                focus.requestFocus()
+                needsFocus = false
+            }
+            val onThis = item?.state?.videoId == video.id
+            val watched = app.repository.isEpisodeWatched(meta, video) && overrides == overrides
+            val hasProgress = onThis && item != null && item.state.timeOffset > 1000
+            EpisodeCard(
+                modifier = if (target) Modifier.focusRequester(focus) else Modifier,
+                video = video,
+                onClick = { onPlay(video, false) },
+                progress = if (hasProgress && item != null) item.progress else 0f,
+                watched = watched,
+                fallbackImage = Art.wide(meta.id, meta.background),
+                onLongClick = { app.openEpisodeMenu(meta.toPreview(), video, watched, hasProgress) { fromStart -> onPlay(video, fromStart) } },
+            )
+        }
     }
 }

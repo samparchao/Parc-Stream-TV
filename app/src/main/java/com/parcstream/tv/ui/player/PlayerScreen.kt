@@ -279,9 +279,11 @@ fun PlayerScreen(screen: Screen.Player) {
                 impatient = true
             }
         }
-        LaunchedEffect(advancing, lookup.loading, impatient, ranked) {
+        // Use the loading flag from the same composition as the ranked results.
+        val loading = lookup.loading
+        LaunchedEffect(advancing, loading, impatient, ranked) {
             val best = ranked.ranked.firstOrNull()?.stream
-            if (!NextEpisode.ready(lookup.loading, advancing && impatient, best != null)) return@LaunchedEffect
+            if (!NextEpisode.ready(loading, advancing && impatient, best != null)) return@LaunchedEffect
             if (!advancing) {
                 best?.let { controller.preload(it) }
             } else if (app.navigator.current == screen) {
@@ -333,7 +335,6 @@ fun PlayerScreen(screen: Screen.Player) {
     }
 
     val focus = remember { FocusRequester() }
-    LaunchedEffect(menu, askStill, message) { if (menu == MenuKind.None && !askStill && message == null) focus.requestFocus() }
 
     fun poke() {
         lastKey = System.currentTimeMillis()
@@ -360,6 +361,7 @@ fun PlayerScreen(screen: Screen.Player) {
         return
     }
 
+    LaunchedEffect(menu, askStill, message) { if (menu == MenuKind.None && !askStill && message == null) focus.requestFocus() }
     LaunchedEffect(toast) { if (toast != null) { delay(4000); toast = null } }
 
     Box(
@@ -492,7 +494,7 @@ fun PlayerScreen(screen: Screen.Player) {
                         info?.hdr?.let { Badge(if (info.hdrSupported) it else "$it · not shown on this TV", accent = info.hdrSupported) }
                         info?.audio?.let { Badge(it + (info.channels?.let { c -> if (c == 6) " 5.1" else if (c == 8) " 7.1" else "" } ?: "") + if (info.passthrough) " · passthrough" else "") }
                         info?.frameRate?.let { Badge("%.3g fps".format(it)) }
-                        if (!finishing && sleepAt != 0L) Badge("Sleep in ${((sleepAt - System.currentTimeMillis()) / 60000 + 1)} min")
+                        if (sleepAt != 0L) Badge("Sleep in ${((sleepAt - System.currentTimeMillis()) / 60000 + 1)} min")
                     }
                     Spacer(Modifier.height(12.dp))
                     val dur = controller.durationMs
@@ -546,6 +548,18 @@ fun PlayerScreen(screen: Screen.Player) {
                 speed = controller.speed,
                 nextLabel = nextVideo?.let { v -> listOfNotNull(v.season?.let { "S$it" }, v.episode?.let { "E$it" }).joinToString(" · ") + " " + v.label },
                 onNext = { menu = MenuKind.None; goNext(false) },
+                onEpisodes = if (type == "series") ({
+                    controller.pause()
+                    save(true)
+                    finishing = true
+                    val episodes = Screen.Details(screen.meta, episodesOnly = true)
+                    if (app.navigator.stack.getOrNull(app.navigator.stack.lastIndex - 1) == episodes) {
+                        app.navigator.back()
+                    } else {
+                        app.navigator.replace(episodes)
+                    }
+                    Unit
+                }) else null,
                 audioDelayMs = controller.audioDelayMs,
                 subtitleDelayMs = controller.subtitleDelayMs,
                 audioDelayLive = controller.audioDelayLive,
@@ -629,6 +643,7 @@ private fun TrackMenu(
     speed: Float,
     nextLabel: String?,
     onNext: () -> Unit,
+    onEpisodes: (() -> Unit)?,
     audioDelayMs: Int,
     subtitleDelayMs: Int,
     audioDelayLive: Boolean,
@@ -648,7 +663,7 @@ private fun TrackMenu(
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(kind) {
         delay(60)
-        if (!opened && nextLabel != null) runCatching { nextFocus.requestFocus() } else runCatching { firstFocus.requestFocus() }
+        if (!opened && (nextLabel != null || onEpisodes != null)) runCatching { nextFocus.requestFocus() } else runCatching { firstFocus.requestFocus() }
         opened = true
     }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
@@ -661,6 +676,12 @@ private fun TrackMenu(
             if (nextLabel != null) {
                 Spacer(Modifier.height(10.dp))
                 ParcButton("Next episode  ▶  $nextLabel", onNext, Modifier.fillMaxWidth().focusRequester(nextFocus), primary = true)
+            }
+            if (onEpisodes != null) {
+                Spacer(Modifier.height(10.dp))
+                ParcButton("All episodes", onEpisodes, Modifier.fillMaxWidth().then(
+                    if (nextLabel == null) Modifier.focusRequester(nextFocus) else Modifier
+                ))
             }
             Spacer(Modifier.height(16.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {

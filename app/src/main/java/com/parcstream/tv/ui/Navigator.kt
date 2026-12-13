@@ -20,7 +20,7 @@ sealed class Screen(val key: String) {
     data object NewThisWeek : Screen("new")
     data object Profiles : Screen("profiles")
     data class Person(val name: String) : Screen("person:$name")
-    data class Details(val meta: MetaPreview) : Screen("details:${meta.id}")
+    data class Details(val meta: MetaPreview, val episodesOnly: Boolean = false) : Screen("details:${meta.id}:$episodesOnly")
 
     /** Choosing a stream for a movie (video id = meta id) or an episode. */
     data class Streams(val meta: MetaPreview, val video: Video?, val autoPlay: Boolean = true, val fromStart: Boolean = false) :

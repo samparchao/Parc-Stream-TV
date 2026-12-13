@@ -18,6 +18,9 @@ fun AppModel.openTitleMenu(meta: MetaPreview) {
         actions += MenuAction(label) { close(); navigator.open(Screen.Streams(meta, item.currentVideo())) }
         actions += MenuAction("Start over") { close(); navigator.open(Screen.Streams(meta, item.currentVideo(), fromStart = true)) }
     }
+    if (meta.type == "series") {
+        actions += MenuAction("All episodes") { close(); navigator.open(Screen.Details(meta, episodesOnly = true)) }
+    }
     actions += MenuAction("Open details") { close(); navigator.open(Screen.Details(meta)) }
     if (item != null && repo.showsInContinue(item)) {
         actions += MenuAction("Remove from Continue watching") { close(); repo.dismissFromContinueWatching(meta.id) }
