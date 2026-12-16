@@ -47,6 +47,14 @@ class Updater(private val context: Context, private val prefs: Prefs) {
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     /** Version names such as "0.10.2" or "v0.2.0-beta": compare the numeric parts. */
+    /** Set once per new version, right after start-up finds it; null once answered. */
+    private val _prompt = MutableStateFlow<UpdateState.Available?>(null)
+    val prompt: StateFlow<UpdateState.Available?> = _prompt.asStateFlow()
+
+    fun dismissPrompt() { _prompt.value = null }
+
+    fun installFromPrompt() { _prompt.value = null; install() }
+
     fun isNewer(latest: String, current: String): Boolean {
         fun parts(v: String) = v.removePrefix("v").removePrefix("V").split('.', '-').map { it.toIntOrNull() ?: 0 }
         val a = parts(latest)
@@ -61,11 +69,11 @@ class Updater(private val context: Context, private val prefs: Prefs) {
     fun checkOnStartup() {
         val settings = prefs.settings.value
         if (!settings.checkUpdates) return
-        if (System.currentTimeMillis() - prefs.lastUpdateCheck < 12 * 60 * 60 * 1000L) return
-        scope.launch { check(force = false) }
+        // Every start: a skipped update has to keep showing its dot, and one release lookup is cheap.
+        scope.launch { check(force = false, prompt = true) }
     }
 
-    suspend fun check(force: Boolean) {
+    suspend fun check(force: Boolean, prompt: Boolean = false) {
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
         _state.value = try {
@@ -81,6 +89,12 @@ class Updater(private val context: Context, private val prefs: Prefs) {
                 }
                 if (tag.isNotEmpty() && apk != null && isNewer(tag, BuildConfig.VERSION_NAME)) UpdateState.Available(tag.removePrefix("v"), apk)
                 else UpdateState.UpToDate
+            }.also { result ->
+                // Ask once per version: remember it so a skipped update never pops up again.
+                if (prompt && result is UpdateState.Available && prefs.promptedUpdate != result.version) {
+                    prefs.promptedUpdate = result.version
+                    _prompt.value = result
+                }
             }
         } catch (error: Exception) {
             if (!force) UpdateState.Idle

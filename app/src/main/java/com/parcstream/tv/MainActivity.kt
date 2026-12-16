@@ -7,6 +7,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.dp
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -104,6 +110,35 @@ private fun ParcRoot() {
         }
       }
     }
+    UpdatePrompt(nav.current)
     model.menu?.let { menu -> com.parcstream.tv.ui.components.ActionMenuOverlay(menu) { model.menu = null } }
+    }
+}
+
+/** Once per new version: install it right here, or skip (the settings icon keeps a dot). Never over playback. */
+@Composable
+private fun UpdatePrompt(current: Screen) {
+    val updater = com.parcstream.tv.ui.app().updater
+    val offer by updater.prompt.collectAsState()
+    val update = offer ?: return
+    if (current is Screen.Player || current == Screen.Login || current == Screen.Profiles) return
+    BackHandler { updater.dismissPrompt() }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xCC000000)), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        androidx.compose.foundation.layout.Column(
+            Modifier.background(Parc.Surface, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                .padding(32.dp).focusRequester(focus).focusable(),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            androidx.tv.material3.Text("Update available", style = com.parcstream.tv.ui.theme.Type.title, color = Parc.Text)
+            androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+            androidx.tv.material3.Text("Parc Stream ${update.version} is ready to install.", style = com.parcstream.tv.ui.theme.Type.body, color = Parc.TextMuted)
+            androidx.compose.foundation.layout.Spacer(Modifier.height(20.dp))
+            androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                com.parcstream.tv.ui.components.ParcButton("Install now", { updater.installFromPrompt() }, primary = true)
+                com.parcstream.tv.ui.components.ParcButton("Not now", { updater.dismissPrompt() })
+            }
+        }
     }
 }

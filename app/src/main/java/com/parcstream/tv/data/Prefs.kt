@@ -167,4 +167,9 @@ class Prefs(context: Context, name: String = "parc") {
     var lastUpdateCheck: Long
         get() = prefs.getLong("lastUpdateCheck", 0)
         set(value) = prefs.edit().putLong("lastUpdateCheck", value).apply()
+
+    /** The last release version we showed the update popup for. */
+    var promptedUpdate: String?
+        get() = prefs.getString("promptedUpdate", null)
+        set(value) = prefs.edit().putString("promptedUpdate", value).apply()
 }
