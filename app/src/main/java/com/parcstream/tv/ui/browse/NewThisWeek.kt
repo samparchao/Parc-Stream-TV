@@ -83,13 +83,14 @@ fun NewThisWeekScreen() {
         else if (value == null) value = found
     }
 
-    // Discover rows from the add-ons' own lists: what's popular right now, and this year's releases.
+    // Discover rows from the add-ons' own popular lists.
     val trendingMovies by produceState<List<MetaPreview>?>(null, addons) { value = firstList(repo, addons, "movie") }
     val trendingSeries by produceState<List<MetaPreview>?>(null, addons) { value = firstList(repo, addons, "series") }
+    // Only new titles: popular right now AND released this year or last.
     val thisYear = java.time.Year.now().value
-    val newReleases = remember(trendingMovies) {
-        trendingMovies.orEmpty().filter { it.year?.toIntOrNull()?.let { y -> y >= thisYear - 1 } == true }
-    }
+    fun List<MetaPreview>?.recent() = orEmpty().filter { it.year?.toIntOrNull()?.let { y -> y >= thisYear - 1 } == true }
+    val newMovies = remember(trendingMovies) { trendingMovies.recent() }
+    val newSeries = remember(trendingSeries) { trendingSeries.recent() }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.NewThisWeek, onOpen = app.navigator::open)
@@ -108,9 +109,8 @@ fun NewThisWeekScreen() {
                     AiringCard(a, upcoming = true) { app.navigator.open(Screen.Details(a.meta.toPreview())) }
                 }
             }
-            discoverRow("Trending movies", trendingMovies.orEmpty(), app)
-            discoverRow("Recent releases", newReleases, app)
-            discoverRow("Trending series", trendingSeries.orEmpty(), app)
+            discoverRow("Trending new movies", newMovies, app)
+            discoverRow("Trending new series", newSeries, app)
         }
     }
 }
