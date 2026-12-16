@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -204,29 +205,67 @@ fun WatchedBadge(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.D
     }
 }
 
-/** A single-line text box styled like the sign-in fields. */
+/**
+ * A single-line text box styled like the sign-in fields. Moving the remote over it only highlights it;
+ * the keyboard opens when you press OK, and closing it (Done, or moving away) puts you back on the box.
+ */
 @Composable
 fun TextBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, onDone: () -> Unit = {}) {
+    var editing by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    androidx.compose.foundation.text.BasicTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
-        textStyle = Type.label.copy(color = Parc.Text),
-        cursorBrush = androidx.compose.ui.graphics.SolidColor(Parc.Accent),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
-        decorationBox = { inner ->
-            Box(
-                Modifier.fillMaxWidth()
-                    .background(Color(0xFF0F0F11), RoundedCornerShape(10.dp))
-                    .border(2.dp, if (focused) Parc.Accent else Color(0x22FFFFFF), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
+    val boxFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var wasEditing by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(editing) {
+        if (editing) {
+            wasEditing = true
+            runCatching { fieldFocus.requestFocus() }
+        } else if (wasEditing) {
+            wasEditing = false
+            runCatching { boxFocus.requestFocus() }
+        }
+    }
+    val shape = RoundedCornerShape(10.dp)
+    if (!editing) {
+        Surface(
+            onClick = { editing = true },
+            modifier = modifier.focusRequester(boxFocus),
+            shape = ClickableSurfaceDefaults.shape(shape),
+            colors = ClickableSurfaceDefaults.colors(containerColor = Color(0xFF0F0F11), focusedContainerColor = Color(0xFF0F0F11)),
+            border = ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(2.dp, Color(0x22FFFFFF)), shape = shape),
+                focusedBorder = Border(BorderStroke(2.dp, Parc.Accent), shape = shape),
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+        ) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 if (value.isEmpty()) Text(hint, style = Type.label, color = Parc.TextDim)
-                inner()
+                else Text(value, style = Type.label, color = Parc.Text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-        },
-    )
+        }
+    } else {
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = Type.label.copy(color = Parc.Text),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(Parc.Accent),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { editing = false; onDone() }),
+            modifier = modifier.focusRequester(fieldFocus).onFocusChanged {
+                if (it.isFocused) focused = true else if (focused) { focused = false; editing = false }
+            },
+            decorationBox = { inner ->
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(Color(0xFF0F0F11), shape)
+                        .border(2.dp, Parc.Accent, shape)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    if (value.isEmpty()) Text(hint, style = Type.label, color = Parc.TextDim)
+                    inner()
+                }
+            },
+        )
+    }
 }
