@@ -62,7 +62,7 @@ object Http {
     }
 
     /** Reading the body blocks, so it must never happen on the main thread. */
-    private suspend fun readBody(response: Response): String =
+    suspend fun readBody(response: Response): String =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { response.body?.string() ?: "" }
 
     suspend fun getText(url: String, client: OkHttpClient = this.client): String {

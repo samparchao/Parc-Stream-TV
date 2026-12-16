@@ -229,4 +229,23 @@ class StreamRankingTest {
         assertEquals("DD+", ranked[0].info.audio)
         assertTrue(StreamRanking.describeAll(ranked)[0].detail.contains("H.264"))
     }
+
+    @Test fun dropsOnlyStreamsForAnotherEpisode() {
+        assertTrue(StreamRanking.wrongEpisode("Show.S02E05.1080p", 2, 4))
+        assertTrue(StreamRanking.wrongEpisode("Show.S01E04.1080p", 2, 4))
+        assertEquals(false, StreamRanking.wrongEpisode("Show.S02E04.1080p", 2, 4))
+        assertEquals(false, StreamRanking.wrongEpisode("Show.S02E03-E05.1080p", 2, 4))
+        assertEquals(false, StreamRanking.wrongEpisode("Show.Season.2.Complete.1080p", 2, 4))
+        assertEquals(false, StreamRanking.wrongEpisode("Show.S01-S03.COMPLETE", 2, 4))
+        assertTrue(StreamRanking.wrongEpisode("Show.S03.COMPLETE", 2, 4))
+        assertEquals(false, StreamRanking.wrongEpisode("Show 1080p WEB", 2, 4))
+    }
+
+    @Test fun dropsOnlyAnotherFilmsYear() {
+        assertTrue(StreamRanking.wrongYear("Dune.1984.1080p.BluRay", 2021, "Dune"))
+        assertEquals(false, StreamRanking.wrongYear("Dune.2021.1080p", 2021, "Dune"))
+        assertEquals(false, StreamRanking.wrongYear("1917.2019.1080p", 2019, "1917"))
+        assertEquals(false, StreamRanking.wrongYear("2012.1080p.BluRay", 2009, "2012"))
+        assertEquals(false, StreamRanking.wrongYear("Movie.1080p", 2009, "Movie"))
+    }
 }

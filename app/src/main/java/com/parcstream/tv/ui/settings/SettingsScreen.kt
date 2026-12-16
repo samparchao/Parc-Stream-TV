@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,8 @@ import com.parcstream.tv.ui.components.TopBar
 import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 import com.parcstream.tv.update.UpdateState
+import com.parcstream.tv.data.KeyCheck
+import com.parcstream.tv.data.cleanOmdbKey
 import kotlinx.coroutines.launch
 
 private val QUALITIES = listOf(720 to "720p", 1080 to "1080p", 2160 to "4K")
@@ -61,7 +64,7 @@ private fun speedLabel(mbps: Double?, measured: Double?) = when (mbps) {
 private fun <T> List<T>.next(current: T): T = this[(indexOf(current) + 1).mod(size)]
 
 private enum class Category(val label: String) {
-    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Appearance("Appearance"), Addons("Add-ons"), About("About and updates")
+    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Appearance("Appearance"), Addons("Add-ons"), HomeScreen("Home screen"), Keys("API keys"), About("About and updates")
 }
 
 /** One entry in the left-hand list. Focusing it shows its settings on the right. */
@@ -102,6 +105,7 @@ fun SettingsScreen() {
     var addonMessage by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf(Category.Account) }
     var testing by remember { mutableStateOf(false) }
+    var activation by remember { mutableStateOf<String?>(null) }
     var measured by remember { mutableStateOf(repo.prefs.measuredMbps) }
 
     Column(Modifier.fillMaxSize()) {
@@ -335,18 +339,83 @@ fun SettingsScreen() {
                 SettingRow("Position", onClick = { change { it.copy(subtitlePosition = (it.subtitlePosition + 1) % com.parcstream.tv.player.SubtitleStyle.POSITIONS.size) } },
                     value = com.parcstream.tv.player.SubtitleStyle.POSITIONS.getOrElse(settings.subtitlePosition) { "Normal" })
             }
+            }
+            if (category == Category.HomeScreen) {
             item {
-                Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Ratings", style = Type.rowTitle, color = Parc.Text)
-                    Text(
-                        "IMDb scores always show. For Rotten Tomatoes, get a free key at omdbapi.com/apikey.aspx (it is emailed to you), then type it here.",
-                        style = Type.small, color = Parc.TextMuted,
-                    )
-                    com.parcstream.tv.ui.components.TextBox(settings.omdbKey, { v -> change { it.copy(omdbKey = v.trim()) } }, "OMDb key (optional)", Modifier.width(420.dp))
-                }
+                SettingRow(
+                    "Home rows",
+                    onClick = { app.navigator.open(Screen.HomeRows) },
+                    description = "Choose which rows Home shows, put them in your order and rename them. Your MDBList lists appear here too once you add a key.",
+                    value = "Customise",
+                )
+            }
+            }
+            if (category == Category.Keys) {
+            item { PhoneEntryCard(repo) }
+            item {
+                Text("Optional keys that unlock extra information. Both are free, and both are stored only on this device.", style = Type.body, color = Parc.TextMuted)
+            }
+            item {
+                KeyCard(
+                    title = "Rotten Tomatoes scores",
+                    service = "OMDb",
+                    steps = "1. Get a free key at omdbapi.com/apikey.aspx.\n2. OMDb emails you the key and an activation link. Open the link once to activate it.\n3. Paste the short key here (pasting a link that contains apikey= works too).",
+                    value = settings.omdbKey,
+                    onChange = { v ->
+                        if (v.contains("verifykey", ignoreCase = true)) {
+                            // The email's activation link has no key in it: open it for the user, then ask for the key.
+                            activation = "Activating your key…"
+                            scope.launch {
+                                activation = if (repo.ratings.activate(v)) "Activated. Now paste the short key from the same email (or a link that contains it)."
+                                else "Couldn't open the activation link. Open it in a browser, then paste the key here."
+                            }
+                        } else {
+                            activation = null
+                            change { it.copy(omdbKey = cleanOmdbKey(v)) }
+                        }
+                    },
+                    note = activation,
+                    check = { k -> repo.ratings.check(k) },
+                    benefit = "Rotten Tomatoes and Metacritic scores appear next to IMDb on posters' info and details.",
+                )
+            }
+            item {
+                KeyCard(
+                    title = "Curated lists and more scores",
+                    service = "MDBList",
+                    steps = "1. Make a free account at mdblist.com.\n2. Open your Preferences page and copy the API key.\n3. Paste it here.",
+                    value = settings.mdblistKey,
+                    onChange = { v -> change { it.copy(mdblistKey = v.trim()) } },
+                    check = { k -> repo.mdblist.check(k) },
+                    benefit = "Your MDBList lists appear as rows on Home, and Letterboxd scores show next to IMDb.",
+                )
+            }
+            item {
+                KeyCard(
+                    title = "In cinemas",
+                    service = "TMDB",
+                    steps = "1. Make a free account at themoviedb.org.\n2. Open Settings > API and request a key.\n3. Paste the API key (or the longer Read Access Token) here.",
+                    value = settings.tmdbKey,
+                    onChange = { v -> change { it.copy(tmdbKey = v.trim()) } },
+                    check = { k -> repo.tmdb.check(k) },
+                    benefit = "The New tab gets an \"In cinemas now\" row.",
+                )
             }
             }
             if (category == Category.Addons) {
+            item {
+                val syncing by repo.refreshing.collectAsState()
+                val lastSynced by repo.lastSynced.collectAsState()
+                SettingRow(
+                    "Sync add-ons from Stremio",
+                    onClick = { if (session == null) app.navigator.open(Screen.Login) else if (!syncing) repo.refreshInBackground() },
+                    description = when {
+                        session == null -> "Sign in to use the add-ons from your Stremio account."
+                        else -> "Add-ons you change in Stremio on your PC are pulled in every time you open the app. Last synced: ${syncedAgo(lastSynced)}."
+                    },
+                    value = when { session == null -> "Sign in"; syncing -> "Syncing…"; else -> "Sync now" },
+                )
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingRow("Manage add-ons", onClick = { app.navigator.open(Screen.Addons) }, description = "Reorder, add by link or remove.")
@@ -447,5 +516,110 @@ private fun SubtitlePreview(settings: com.parcstream.tv.data.Settings) {
                 view.setCues(listOf(androidx.media3.common.text.Cue.Builder().setText("This is how subtitles will look.").build()))
             },
         )
+    }
+}
+
+/** One API key: what it unlocks, how to get it, a text box, and a live "working / not working" status. */
+@Composable
+private fun KeyCard(
+    title: String,
+    service: String,
+    steps: String,
+    benefit: String,
+    value: String,
+    onChange: (String) -> Unit,
+    check: suspend (String) -> KeyCheck,
+    note: String? = null,
+) {
+    // null = nothing to check or still typing; the check runs shortly after the last keystroke.
+    var status by remember { mutableStateOf<KeyCheck?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(value, retry) {
+        status = null
+        if (value.isBlank()) { checking = false; return@LaunchedEffect }
+        checking = true
+        kotlinx.coroutines.delay(700)
+        status = check(value)
+        checking = false
+    }
+    Column(
+        Modifier.fillMaxWidth().background(Parc.Surface, RoundedCornerShape(14.dp)).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = Type.rowTitle, color = Parc.Text)
+                Text("via $service", style = Type.small, color = Parc.TextMuted)
+            }
+            val (label, accent) = when {
+                value.isBlank() -> "Not set" to false
+                checking -> "Checking…" to false
+                status is KeyCheck.Working -> "Working" to true
+                status is KeyCheck.Rejected -> "Not working" to false
+                else -> "Unchecked" to false
+            }
+            com.parcstream.tv.ui.components.Badge(label, accent = accent)
+        }
+        Text(benefit, style = Type.body, color = Color(0xD9FFFFFF))
+        Text(steps, style = Type.small, color = Parc.TextMuted)
+        com.parcstream.tv.ui.components.TextBox(value, onChange, "Paste your $service key", Modifier.fillMaxWidth())
+        when (val st = status) {
+            is KeyCheck.Rejected -> Text(st.reason, style = Type.body, color = Color(0xFFFF8A80))
+            is KeyCheck.Unreachable -> Text(st.reason, style = Type.body, color = Color(0xFFFFD180))
+            is KeyCheck.Working -> Text("The key works.", style = Type.body, color = Parc.Accent)
+            null -> {}
+        }
+        if (note != null) Text(note, style = Type.body, color = Parc.Accent)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (value.isNotBlank()) {
+                com.parcstream.tv.ui.components.ParcButton("Check again", { retry++ })
+                com.parcstream.tv.ui.components.ParcButton("Remove key", { onChange("") })
+            }
+        }
+    }
+}
+
+private fun syncedAgo(at: Long): String {
+    if (at == 0L) return "not yet"
+    val minutes = (System.currentTimeMillis() - at) / 60_000
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 48 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} days ago"
+    }
+}
+
+/** Shows an address to open on a phone, so keys can be pasted there instead of typed with the remote. */
+@Composable
+private fun PhoneEntryCard(repo: com.parcstream.tv.data.Repository) {
+    val server = remember {
+        com.parcstream.tv.data.KeyServer { omdb, tmdb, mdb ->
+            repo.prefs.update { st ->
+                st.copy(
+                    omdbKey = omdb?.let { cleanOmdbKey(it) } ?: st.omdbKey,
+                    tmdbKey = tmdb ?: st.tmdbKey,
+                    mdblistKey = mdb ?: st.mdblistKey,
+                )
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        server.start()
+        onDispose { server.stop() }
+    }
+    Column(
+        Modifier.fillMaxWidth().background(Parc.Surface, RoundedCornerShape(14.dp)).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Easier: enter keys from your phone", style = Type.rowTitle, color = Parc.Text)
+        val url = server.url
+        if (url != null) {
+            Text("On a phone connected to the same Wi-Fi, open this address, paste your keys and tap Send. They appear below and are checked straight away.", style = Type.body, color = Parc.TextMuted)
+            Text(url, style = Type.title, color = Parc.Accent)
+        } else {
+            Text("Connect the TV to your home network to use your phone here.", style = Type.body, color = Parc.TextMuted)
+        }
     }
 }

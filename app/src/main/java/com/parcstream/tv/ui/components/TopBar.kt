@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
@@ -50,7 +52,9 @@ fun TopBar(current: Screen, onOpen: (Screen) -> Unit, modifier: Modifier = Modif
         Spacer(Modifier.weight(1f))
         IconTab(Icons.Filled.Search, "Search", selected = current == Screen.Search) { onOpen(Screen.Search) }
         Spacer(Modifier.width(8.dp))
-        IconTab(Icons.Filled.Settings, "Settings", selected = current == Screen.Settings) { onOpen(Screen.Settings) }
+        // A dot means a newer version is waiting (the popup was skipped or has not been answered).
+        val update by com.parcstream.tv.ui.app().updater.state.collectAsState()
+        IconTab(Icons.Filled.Settings, "Settings", selected = current == Screen.Settings, badge = update is com.parcstream.tv.update.UpdateState.Available) { onOpen(Screen.Settings) }
     }
 }
 
@@ -88,7 +92,7 @@ private fun TabItem(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun IconTab(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun IconTab(icon: ImageVector, label: String, selected: Boolean, badge: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         modifier = Modifier.size(34.dp),
@@ -102,6 +106,9 @@ private fun IconTab(icon: ImageVector, label: String, selected: Boolean, onClick
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
     ) {
         Icon(icon, contentDescription = label, modifier = Modifier.align(Alignment.Center).size(20.dp))
+        if (badge) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp).size(9.dp).background(Parc.Accent, CircleShape))
+        }
     }
 }
 

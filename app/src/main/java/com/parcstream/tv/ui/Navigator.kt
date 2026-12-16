@@ -19,6 +19,7 @@ sealed class Screen(val key: String) {
     data object Addons : Screen("addons")
     data object NewThisWeek : Screen("new")
     data object Profiles : Screen("profiles")
+    data object HomeRows : Screen("homerows")
     data class Person(val name: String) : Screen("person:$name")
     data class Details(val meta: MetaPreview, val episodesOnly: Boolean = false) : Screen("details:${meta.id}:$episodesOnly")
 

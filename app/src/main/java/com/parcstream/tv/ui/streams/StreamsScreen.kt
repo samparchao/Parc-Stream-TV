@@ -66,7 +66,7 @@ import kotlinx.coroutines.delay
 private const val COUNTDOWN_NOTE = "Press OK to play"
 
 @Composable
-internal fun rankedStreams(vm: StreamsState, videoId: String, type: String, showId: String, runtimeText: String?): StreamRanking.Ranked {
+internal fun rankedStreams(vm: StreamsState, videoId: String, type: String, showId: String, runtimeText: String?, year: Int? = null, title: String? = null): StreamRanking.Ranked {
     val app = app()
     val repo = app.repository
     val addons by repo.addons.collectAsState()
@@ -100,11 +100,15 @@ internal fun rankedStreams(vm: StreamsState, videoId: String, type: String, show
     val runtime = StreamRanking.parseRuntime(runtimeText)
     val displayHdr = remember { com.parcstream.tv.player.DeviceCapabilities.hdrTypes(app.context) }
     val unsupportedCodecs = remember { com.parcstream.tv.player.DeviceCapabilities.unsupportedVideoCodecs() }
+    // Series ids look like "tt0944947:1:2" (show, season, episode).
+    val parts = videoId.split(':')
+    val season = if (type == "series" && parts.size >= 3) parts[parts.size - 2].toIntOrNull() else null
+    val episode = if (type == "series" && parts.size >= 3) parts[parts.size - 1].toIntOrNull() else null
     return remember(vm.groups, settings, connection, runtime) {
         StreamRanking.rank(
             vm.groups,
             StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language, settings.remux),
-            StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(showId), unsupportedCodecs),
+            StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(showId), unsupportedCodecs, season, episode, year, title),
         )
     }
 }
@@ -126,7 +130,7 @@ fun StreamsScreen(screen: Screen.Streams) {
     }
 
     val item = remember(library) { library.firstOrNull { it.id == screen.meta.id } }
-    val ranked = rankedStreams(vm, videoId, type, screen.meta.id, meta?.runtime ?: screen.meta.runtime)
+    val ranked = rankedStreams(vm, videoId, type, screen.meta.id, meta?.runtime ?: screen.meta.runtime, screen.meta.year?.toIntOrNull(), screen.meta.name)
     val picks = remember(ranked) { StreamRanking.pickOptions(ranked.ranked) }
     val allChoices = remember(ranked) { StreamRanking.describeAll(ranked.ranked) }
 

@@ -43,6 +43,10 @@ data class Settings(
     val subtitlePosition: Int = 1,
     /** Free OMDb key; lets Rotten Tomatoes scores show. */
     val omdbKey: String = "",
+    /** Free TMDB key; lets the New tab show what's in cinemas. */
+    val tmdbKey: String = "",
+    /** Free MDBList key; lets curated lists show as home rows and adds Letterboxd scores. */
+    val mdblistKey: String = "",
     /** Netflix-style "Skip intro" and "Next episode" prompts. */
     val skipPrompts: Boolean = true,
     val autoSkipIntro: Boolean = false,
@@ -68,6 +72,14 @@ data class ShowTracks(
  * What this profile has set by hand, kept on this TV: watched marks the add-on library can't hold
  * (episodes, whole shows) and titles taken off Continue watching.
  */
+/** Which home rows show, in what order, and any names the user gave them. Keys are HomeRow keys. */
+@Serializable
+data class HomeLayout(
+    val order: List<String> = emptyList(),
+    val hidden: Set<String> = emptySet(),
+    val names: Map<String, String> = emptyMap(),
+)
+
 @Serializable
 data class Overrides(
     val watchedVideos: Set<String> = emptySet(),
@@ -89,6 +101,15 @@ class Prefs(context: Context, name: String = "parc") {
         val next = change(_overrides.value)
         _overrides.value = next
         prefs.edit().putString("overrides", StremioJson.encodeToString(Overrides.serializer(), next)).apply()
+    }
+
+    private val _homeLayout = MutableStateFlow(read("homeLayout", { StremioJson.decodeFromString(HomeLayout.serializer(), it) }, HomeLayout()))
+    val homeLayout: StateFlow<HomeLayout> = _homeLayout.asStateFlow()
+
+    fun updateHomeLayout(change: (HomeLayout) -> HomeLayout) {
+        val next = change(_homeLayout.value)
+        _homeLayout.value = next
+        prefs.edit().putString("homeLayout", StremioJson.encodeToString(HomeLayout.serializer(), next)).apply()
     }
 
     var recentSearches: List<String>
@@ -167,4 +188,14 @@ class Prefs(context: Context, name: String = "parc") {
     var lastUpdateCheck: Long
         get() = prefs.getLong("lastUpdateCheck", 0)
         set(value) = prefs.edit().putLong("lastUpdateCheck", value).apply()
+
+    /** The last release version we showed the update popup for. */
+    var promptedUpdate: String?
+        get() = prefs.getString("promptedUpdate", null)
+        set(value) = prefs.edit().putString("promptedUpdate", value).apply()
+
+    /** When the Stremio account's add-ons were last pulled (millis), 0 = never. */
+    var lastAddonSync: Long
+        get() = prefs.getLong("lastAddonSync", 0)
+        set(value) = prefs.edit().putLong("lastAddonSync", value).apply()
 }

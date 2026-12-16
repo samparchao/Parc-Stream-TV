@@ -271,7 +271,7 @@ fun PlayerScreen(screen: Screen.Player) {
     LaunchedEffect(readyToPreload) { if (readyToPreload) preload = true }
     if (nextVideo != null && (preload || advancing)) {
         val lookup = remember(nextVideo.id) { StreamsState() }
-        val ranked = rankedStreams(lookup, nextVideo.id, type, screen.meta.id, meta?.runtime ?: screen.meta.runtime)
+        val ranked = rankedStreams(lookup, nextVideo.id, type, screen.meta.id, meta?.runtime ?: screen.meta.runtime, screen.meta.year?.toIntOrNull(), screen.meta.name)
         var impatient by remember(nextVideo.id) { mutableStateOf(false) }
         LaunchedEffect(advancing) {
             if (advancing) {

@@ -170,7 +170,10 @@ fun Facts(meta: MetaPreview, qualityBadge: String?, modifier: Modifier = Modifie
                 Text(rt, style = Type.bodyStrong, color = Parc.Text)
             }
         }
-        scores?.metacritic?.let { Text("Metacritic $it", style = Type.body, color = Parc.TextMuted) }
+        val mdbKey = app.repository.prefs.settings.collectAsState().value.mdblistKey
+        val mdb by produceState<com.parcstream.tv.data.MdbScores?>(null, meta.id, mdbKey) { value = app.repository.mdblist.scores(meta.id, mdbKey) }
+        (scores?.metacritic ?: mdb?.metacritic)?.let { Text("Metacritic $it", style = Type.body, color = Parc.TextMuted) }
+        mdb?.letterboxd?.let { Text("Letterboxd $it", style = Type.body, color = Parc.TextMuted) }
         meta.year?.let { Text(it, style = Type.body, color = Parc.TextMuted) }
         meta.runtime?.takeIf { it.isNotBlank() }?.let { Text(it, style = Type.body, color = Parc.TextMuted) }
         meta.genres?.take(2)?.takeIf { it.isNotEmpty() }?.let {

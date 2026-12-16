@@ -26,6 +26,8 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.parcstream.tv.data.LibraryItem
 import com.parcstream.tv.data.Meta
+import com.parcstream.tv.data.MetaPreview
+import com.parcstream.tv.ui.components.PosterCard
 import com.parcstream.tv.data.Video
 import com.parcstream.tv.ui.Screen
 import com.parcstream.tv.ui.app
@@ -81,34 +83,60 @@ fun NewThisWeekScreen() {
         else if (value == null) value = found
     }
 
+    // Discover rows from the add-ons' own popular lists.
+    val trendingMovies by produceState<List<MetaPreview>?>(null, addons) { value = firstList(repo, addons, "movie") }
+    val trendingSeries by produceState<List<MetaPreview>?>(null, addons) { value = firstList(repo, addons, "series") }
+    val tmdbKey = repo.prefs.settings.collectAsState().value.tmdbKey
+    val cinemas by produceState<List<MetaPreview>?>(null, tmdbKey) { value = repo.tmdb.inCinemas(tmdbKey) }
+    // Only new titles: popular right now AND released this year or last.
+    val thisYear = java.time.Year.now().value
+    fun List<MetaPreview>?.recent() = orEmpty().filter { it.year?.toIntOrNull()?.let { y -> y >= thisYear - 1 } == true }
+    val newMovies = remember(trendingMovies) { trendingMovies.recent() }
+    val newSeries = remember(trendingSeries) { trendingSeries.recent() }
+
     Column(Modifier.fillMaxSize()) {
         TopBar(Screen.NewThisWeek, onOpen = app.navigator::open)
-        val list = airings
+        val list = airings.orEmpty()
         val now = Instant.now()
-        when {
-            list == null -> CenterMessage("Checking your shows…")
-            list.isEmpty() -> CenterMessage(
-                if (followed.isEmpty()) "Add shows to My List or watch an episode, and new ones show up here."
-                else "Nothing new this week from the ${followed.size} shows you follow.",
-            )
-            else -> {
-                val out = list.filter { !it.at.isAfter(now) }.sortedByDescending { it.at }
-                val soon = list.filter { it.at.isAfter(now) }.sortedBy { it.at }
-                LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
-                    if (out.isNotEmpty()) item("out") {
-                        CardRow(title = "Out now · ${out.size}", items = out, key = { "${it.video.id}" }, modifier = Modifier.padding(bottom = 14.dp)) { a ->
-                            AiringCard(a, upcoming = false) { app.navigator.open(Screen.Streams(a.show.toPreview(), a.video)) }
-                        }
-                    }
-                    if (soon.isNotEmpty()) item("soon") {
-                        CardRow(title = "Coming up · ${soon.size}", items = soon, key = { "${it.video.id}" }, modifier = Modifier.padding(bottom = 14.dp)) { a ->
-                            AiringCard(a, upcoming = true) { app.navigator.open(Screen.Details(a.meta.toPreview())) }
-                        }
-                    }
+        val out = list.filter { !it.at.isAfter(now) }.sortedByDescending { it.at }
+        val soon = list.filter { it.at.isAfter(now) }.sortedBy { it.at }
+        LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
+            if (out.isNotEmpty()) item("out") {
+                CardRow(title = "Out now · ${out.size}", items = out, key = { "${it.video.id}" }, modifier = Modifier.padding(bottom = 14.dp)) { a ->
+                    AiringCard(a, upcoming = false) { app.navigator.open(Screen.Streams(a.show.toPreview(), a.video)) }
                 }
             }
+            if (soon.isNotEmpty()) item("soon") {
+                CardRow(title = "Coming up · ${soon.size}", items = soon, key = { "${it.video.id}" }, modifier = Modifier.padding(bottom = 14.dp)) { a ->
+                    AiringCard(a, upcoming = true) { app.navigator.open(Screen.Details(a.meta.toPreview())) }
+                }
+            }
+            if (tmdbKey.isBlank()) item("cinemaHint") {
+                Text(
+                    "Want to see what's in cinemas now? Add a free TMDB key in Settings > API keys.",
+                    style = Type.body, color = Parc.TextMuted,
+                    modifier = Modifier.padding(start = com.parcstream.tv.ui.components.ScreenPadding, bottom = 14.dp),
+                )
+            }
+            discoverRow("In cinemas now", cinemas.orEmpty(), app)
+            discoverRow("Trending new movies", newMovies, app)
+            discoverRow("Trending new series", newSeries, app)
         }
     }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.discoverRow(title: String, items: List<MetaPreview>, app: com.parcstream.tv.ui.AppModel) {
+    if (items.isEmpty()) return
+    item(title) {
+        CardRow(title = title, items = items, key = { it.id }, modifier = Modifier.padding(bottom = 14.dp)) { meta ->
+            PosterCard(meta, onClick = { app.navigator.open(Screen.Details(meta)) })
+        }
+    }
+}
+
+private suspend fun firstList(repo: com.parcstream.tv.data.Repository, addons: List<com.parcstream.tv.data.Addon>, type: String): List<MetaPreview>? {
+    val (addon, catalog) = addons.flatMap { a -> a.manifest.catalogs.filter { it.type == type && it.isBoardCatalog }.map { a to it } }.firstOrNull() ?: return null
+    return runCatching { repo.catalogs.catalog(addon, type, catalog.id, emptyMap()) }.getOrNull()
 }
 
 private fun dayLabel(at: Instant): String {
