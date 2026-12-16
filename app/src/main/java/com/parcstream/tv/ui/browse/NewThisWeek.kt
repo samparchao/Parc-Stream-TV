@@ -86,6 +86,8 @@ fun NewThisWeekScreen() {
     // Discover rows from the add-ons' own popular lists.
     val trendingMovies by produceState<List<MetaPreview>?>(null, addons) { value = firstList(repo, addons, "movie") }
     val trendingSeries by produceState<List<MetaPreview>?>(null, addons) { value = firstList(repo, addons, "series") }
+    val tmdbKey = repo.prefs.settings.collectAsState().value.tmdbKey
+    val cinemas by produceState<List<MetaPreview>?>(null, tmdbKey) { value = repo.tmdb.inCinemas(tmdbKey) }
     // Only new titles: popular right now AND released this year or last.
     val thisYear = java.time.Year.now().value
     fun List<MetaPreview>?.recent() = orEmpty().filter { it.year?.toIntOrNull()?.let { y -> y >= thisYear - 1 } == true }
@@ -109,6 +111,14 @@ fun NewThisWeekScreen() {
                     AiringCard(a, upcoming = true) { app.navigator.open(Screen.Details(a.meta.toPreview())) }
                 }
             }
+            if (tmdbKey.isBlank()) item("cinemaHint") {
+                Text(
+                    "Want to see what's in cinemas now? Add a free TMDB key in Settings > API keys.",
+                    style = Type.body, color = Parc.TextMuted,
+                    modifier = Modifier.padding(start = com.parcstream.tv.ui.components.ScreenPadding, bottom = 14.dp),
+                )
+            }
+            discoverRow("In cinemas now", cinemas.orEmpty(), app)
             discoverRow("Trending new movies", newMovies, app)
             discoverRow("Trending new series", newSeries, app)
         }

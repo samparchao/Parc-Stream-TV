@@ -43,6 +43,8 @@ data class Settings(
     val subtitlePosition: Int = 1,
     /** Free OMDb key; lets Rotten Tomatoes scores show. */
     val omdbKey: String = "",
+    /** Free TMDB key; lets the New tab show what's in cinemas. */
+    val tmdbKey: String = "",
     /** Netflix-style "Skip intro" and "Next episode" prompts. */
     val skipPrompts: Boolean = true,
     val autoSkipIntro: Boolean = false,

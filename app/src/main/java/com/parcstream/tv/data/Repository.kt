@@ -37,6 +37,7 @@ class Repository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val catalogs = Catalogs(addonClient)
     val ratings = Ratings(context)
+    val tmdb = Tmdb()
 
     private val streamCache = android.util.LruCache<String, Pair<Long, List<com.parcstream.tv.domain.StreamRanking.Group>>>(12)
 
