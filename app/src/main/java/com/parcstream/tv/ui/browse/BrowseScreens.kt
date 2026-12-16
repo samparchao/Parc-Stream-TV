@@ -77,13 +77,37 @@ private fun FocusInfo(meta: MetaPreview?, modifier: Modifier = Modifier) {
         }
     }
     val shown = full
-    androidx.compose.foundation.layout.Box(modifier.fillMaxWidth().height(96.dp).padding(horizontal = ScreenPadding)) {
+    // Fixed height, so moving focus never shifts the rows below.
+    androidx.compose.foundation.layout.Box(modifier.fillMaxWidth().height(172.dp)) {
         if (shown != null) {
-            Column {
-                Text(shown.name, style = Type.title, color = Parc.Text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Facts(shown, null, Modifier.padding(top = 4.dp))
-                shown.description?.let {
-                    Text(it, style = Type.body, color = Parc.TextMuted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).fillMaxWidth(0.7f))
+            // Fanart fades in from the right and into the background, like the Home hero.
+            com.parcstream.tv.ui.components.HeroBackdrop(
+                com.parcstream.tv.ui.components.Art.backdrop(shown.id, shown.background),
+                height = 172.dp,
+                startFraction = 0.3f,
+            )
+            androidx.compose.animation.Crossfade(targetState = shown, animationSpec = androidx.compose.animation.core.tween(250), label = "focusInfo") { m ->
+                Column(Modifier.fillMaxWidth(0.55f).padding(start = ScreenPadding, top = 6.dp)) {
+                    val logo = com.parcstream.tv.ui.components.Art.logo(m.id, m.logo)
+                    val nameText: @Composable () -> Unit = {
+                        Text(m.name, style = Type.title, color = Parc.Text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    androidx.compose.foundation.layout.Box(Modifier.height(48.dp), contentAlignment = androidx.compose.ui.Alignment.CenterStart) {
+                        if (logo != null) {
+                            coil.compose.SubcomposeAsyncImage(
+                                model = logo,
+                                contentDescription = m.name,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                alignment = androidx.compose.ui.Alignment.CenterStart,
+                                modifier = Modifier.height(48.dp),
+                                error = { nameText() },
+                            )
+                        } else nameText()
+                    }
+                    Facts(m, null, Modifier.padding(top = 6.dp))
+                    m.description?.let {
+                        Text(it, style = Type.body, color = androidx.compose.ui.graphics.Color(0xD9FFFFFF), maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
         }
