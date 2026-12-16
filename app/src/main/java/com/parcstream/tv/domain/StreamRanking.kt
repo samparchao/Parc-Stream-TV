@@ -60,6 +60,8 @@ object StreamRanking {
         val total: Int,
         /** Same release offered by more than one add-on; only the best copy is kept. */
         val duplicatesHidden: Int = 0,
+        /** Streams for another episode, season or year; only counted when something better was left. */
+        val mismatchHidden: Int = 0,
     )
 
     data class Group(val addonName: String, val streams: List<Stream>)
@@ -84,6 +86,12 @@ object StreamRanking {
         val lastUsedKey: String? = null,
         /** Video codecs the TV has no decoder for ("AV1", "HEVC"); those streams sink. */
         val unsupportedCodecs: Set<String> = emptySet(),
+        /** The requested episode, so streams for a different one can be dropped. */
+        val season: Int? = null,
+        val episode: Int? = null,
+        /** The film's year and title, so a different film with a similar name can be dropped. */
+        val year: Int? = null,
+        val title: String? = null,
     )
 
     private val QUALITY_PATTERNS = listOf(
@@ -151,6 +159,46 @@ object StreamRanking {
         val normalised = name?.lowercase()?.filter { it.isLetterOrDigit() }.orEmpty()
         if (normalised.length < 12 || size == null) return null
         return "file:$normalised:${Math.round(size.bytes / (1024.0 * 1024 * 1024) * 10)}"
+    }
+
+    private val EP_TAG = Regex("\\bs(\\d{1,2})[ ._-]?e(\\d{1,3})(?:[ ._-]?(?:-[ ._]?)?e?(\\d{1,3}))?", RegexOption.IGNORE_CASE)
+    private val X_TAG = Regex("\\b(\\d{1,2})x(\\d{2,3})\\b", RegexOption.IGNORE_CASE)
+    private val SEASON_WORD = Regex("\\bseasons?[ ._]?(\\d{1,2})(?:[ ._]?(?:-|to|&)[ ._]?(?:s(?:eason)?[ ._]?)?(\\d{1,2}))?", RegexOption.IGNORE_CASE)
+    private val SEASON_RANGE = Regex("\\bs(\\d{1,2})[ ._]?-[ ._]?s(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
+    private val SEASON_ONLY = Regex("\\bs(\\d{1,2})\\b(?![ ._-]?e\\d)", RegexOption.IGNORE_CASE)
+    private val YEAR = Regex("(?<!\\d)(19\\d{2}|20\\d{2})(?!\\d)")
+
+    /**
+     * True only when the stream clearly names another episode or season. A tag that matches the
+     * request anywhere keeps it (so "S01E01-E03" and full-season packs stay), and a name with no
+     * tag at all is never dropped.
+     */
+    fun wrongEpisode(text: String, season: Int, episode: Int): Boolean {
+        val tags = EP_TAG.findAll(text).map {
+            val e = it.groupValues[2].toInt()
+            Triple(it.groupValues[1].toInt(), e, it.groupValues[3].toIntOrNull()?.takeIf { end -> end >= e } ?: e)
+        }.toList() + X_TAG.findAll(text).map { Triple(it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[2].toInt()) }.toList()
+        if (tags.isNotEmpty()) return tags.none { (s, from, to) -> s == season && episode in from..to }
+        // No episode named: a season pack. Keep it if it covers this season.
+        val covered = mutableListOf<IntRange>()
+        SEASON_RANGE.findAll(text).forEach { covered += it.groupValues[1].toInt()..it.groupValues[2].toInt() }
+        SEASON_WORD.findAll(text).forEach { covered += it.groupValues[1].toInt()..(it.groupValues[2].toIntOrNull() ?: it.groupValues[1].toInt()) }
+        SEASON_ONLY.findAll(text).forEach { covered += it.groupValues[1].toInt()..it.groupValues[1].toInt() }
+        return covered.isNotEmpty() && covered.none { season in it }
+    }
+
+    /** True only when every year in the name is another year (a year that is part of the title doesn't count). */
+    fun wrongYear(text: String, year: Int, title: String?): Boolean {
+        val inTitle = title?.let { t -> YEAR.findAll(t).map { it.value.toInt() }.toSet() }.orEmpty()
+        val years = YEAR.findAll(text).map { it.value.toInt() }.filter { it !in inTitle && it <= java.time.Year.now().value + 1 }.toList()
+        return years.isNotEmpty() && years.none { kotlin.math.abs(it - year) <= 1 }
+    }
+
+    private fun wrongTitle(stream: Stream, context: Context): Boolean {
+        val text = listOfNotNull(stream.behaviorHints?.filename, stream.text).joinToString(" ")
+        if (context.season != null && context.episode != null) return wrongEpisode(text, context.season, context.episode)
+        if (context.type == "movie" && context.year != null) return wrongYear(text, context.year, context.title)
+        return false
     }
 
     private const val UNKNOWN_BUDGET_MBPS = 12.0
@@ -297,9 +345,14 @@ object StreamRanking {
         val unique = all.filter { entry -> entry.info.dupKey == null || keepers[entry.info.dupKey] === entry }
         val duplicatesHidden = all.size - unique.size
 
+        // Streams for another episode or film. Never empty the list on this alone: if nothing matches, trust the add-ons.
+        val matching = unique.filter { !wrongTitle(it.stream, context) }
+        val pool = if (matching.isEmpty()) unique else matching
+        val mismatchHidden = unique.size - pool.size
+
         var hiddenAboveMax = 0
         var hiddenUncached = 0
-        val visible = unique.filter { entry ->
+        val visible = pool.filter { entry ->
             when {
                 entry.info.quality != null && entry.info.quality > prefs.maxQuality -> { hiddenAboveMax++; false }
                 prefs.cachedOnly && entry.info.cached == false -> { hiddenUncached++; false }
@@ -328,7 +381,7 @@ object StreamRanking {
                 a.position - c.position,
             ).firstOrNull { it != 0 } ?: 0
         }
-        return Ranked(sorted, hiddenAboveMax, hiddenUncached, all.size, duplicatesHidden)
+        return Ranked(sorted, hiddenAboveMax, hiddenUncached, all.size, duplicatesHidden, mismatchHidden)
     }
 
     private fun speedOf(info: Info) = when {
