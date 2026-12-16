@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import com.parcstream.tv.ui.components.Facts
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -143,13 +144,13 @@ private fun PosterGrid(
 }
 
 @Composable
-private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun Chip(text: String, selected: Boolean, quiet: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Parc.Text else Parc.Surface,
-            contentColor = if (selected) Parc.OnFocus else Parc.Text,
+            containerColor = if (selected) Parc.Text else if (quiet) androidx.compose.ui.graphics.Color.Transparent else Parc.Surface,
+            contentColor = if (selected) Parc.OnFocus else if (quiet) Parc.TextMuted else Parc.Text,
             focusedContainerColor = Parc.Focus,
             focusedContentColor = Parc.OnFocus,
         ),
@@ -503,18 +504,21 @@ private fun BrowseOverview(
         FocusInfo(focusedMeta)
         LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
             item(key = "jump") {
-                Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item { Text("See all", style = Type.label, color = Parc.TextMuted, modifier = Modifier.padding(end = 4.dp, top = 8.dp)) }
-                        itemsIndexed(sources) { index, (addon, catalog) ->
-                            Chip((catalog.name ?: catalog.id.replaceFirstChar { it.uppercase() }) + if (addon.flags.official) "" else " · ${addon.manifest.name}", false) { open(index, null) }
-                        }
+                // One slim row: the lists as solid chips, a divider, then the genres as quiet text.
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = ScreenPadding),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                ) {
+                    itemsIndexed(sources) { index, (addon, catalog) ->
+                        Chip((catalog.name ?: catalog.id.replaceFirstChar { it.uppercase() }) + if (addon.flags.official) "" else " · ${addon.manifest.name}", false) { open(index, null) }
                     }
                     if (genreSource >= 0) {
-                        LazyRow(contentPadding = PaddingValues(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item { Text("Genre", style = Type.label, color = Parc.TextMuted, modifier = Modifier.padding(end = 4.dp, top = 8.dp)) }
-                            items(sources[genreSource].second.genres) { g -> Chip(g, false) { open(genreSource, g) } }
+                        item {
+                            androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(20.dp).background(Parc.TextMuted.copy(alpha = 0.4f)))
                         }
+                        items(sources[genreSource].second.genres) { g -> Chip(g, false, quiet = true) { open(genreSource, g) } }
                     }
                 }
             }
