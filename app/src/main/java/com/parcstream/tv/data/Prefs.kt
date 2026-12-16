@@ -174,4 +174,9 @@ class Prefs(context: Context, name: String = "parc") {
     var promptedUpdate: String?
         get() = prefs.getString("promptedUpdate", null)
         set(value) = prefs.edit().putString("promptedUpdate", value).apply()
+
+    /** When the Stremio account's add-ons were last pulled (millis), 0 = never. */
+    var lastAddonSync: Long
+        get() = prefs.getLong("lastAddonSync", 0)
+        set(value) = prefs.edit().putLong("lastAddonSync", value).apply()
 }

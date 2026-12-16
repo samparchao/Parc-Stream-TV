@@ -29,6 +29,12 @@ import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.ParcTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        // Add-ons edited on a PC show up when you come back to the app.
+        (application as ParcApp).repository.syncIfStale()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val parc = application as ParcApp

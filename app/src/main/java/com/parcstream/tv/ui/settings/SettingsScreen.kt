@@ -340,6 +340,7 @@ fun SettingsScreen() {
             }
             }
             if (category == Category.Keys) {
+            item { PhoneEntryCard(repo) }
             item {
                 Text("Optional keys that unlock extra information. Both are free, and both are stored only on this device.", style = Type.body, color = Parc.TextMuted)
             }
@@ -367,6 +368,19 @@ fun SettingsScreen() {
             }
             }
             if (category == Category.Addons) {
+            item {
+                val syncing by repo.refreshing.collectAsState()
+                val lastSynced by repo.lastSynced.collectAsState()
+                SettingRow(
+                    "Sync add-ons from Stremio",
+                    onClick = { if (session == null) app.navigator.open(Screen.Login) else if (!syncing) repo.refreshInBackground() },
+                    description = when {
+                        session == null -> "Sign in to use the add-ons from your Stremio account."
+                        else -> "Add-ons you change in Stremio on your PC are pulled in every time you open the app. Last synced: ${syncedAgo(lastSynced)}."
+                    },
+                    value = when { session == null -> "Sign in"; syncing -> "Syncing…"; else -> "Sync now" },
+                )
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingRow("Manage add-ons", onClick = { app.navigator.open(Screen.Addons) }, description = "Reorder, add by link or remove.")
@@ -525,6 +539,49 @@ private fun KeyCard(
                 com.parcstream.tv.ui.components.ParcButton("Check again", { retry++ })
                 com.parcstream.tv.ui.components.ParcButton("Remove key", { onChange("") })
             }
+        }
+    }
+}
+
+private fun syncedAgo(at: Long): String {
+    if (at == 0L) return "not yet"
+    val minutes = (System.currentTimeMillis() - at) / 60_000
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 48 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} days ago"
+    }
+}
+
+/** Shows an address to open on a phone, so keys can be pasted there instead of typed with the remote. */
+@Composable
+private fun PhoneEntryCard(repo: com.parcstream.tv.data.Repository) {
+    val server = remember {
+        com.parcstream.tv.data.KeyServer { omdb, tmdb ->
+            repo.prefs.update { st ->
+                st.copy(
+                    omdbKey = omdb?.let { cleanOmdbKey(it) } ?: st.omdbKey,
+                    tmdbKey = tmdb ?: st.tmdbKey,
+                )
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        server.start()
+        onDispose { server.stop() }
+    }
+    Column(
+        Modifier.fillMaxWidth().background(Parc.Surface, RoundedCornerShape(14.dp)).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Easier: enter keys from your phone", style = Type.rowTitle, color = Parc.Text)
+        val url = server.url
+        if (url != null) {
+            Text("On a phone connected to the same Wi-Fi, open this address, paste your keys and tap Send. They appear below and are checked straight away.", style = Type.body, color = Parc.TextMuted)
+            Text(url, style = Type.title, color = Parc.Accent)
+        } else {
+            Text("Connect the TV to your home network to use your phone here.", style = Type.body, color = Parc.TextMuted)
         }
     }
 }

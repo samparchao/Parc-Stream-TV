@@ -69,6 +69,16 @@ class Repository(
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
+    private val _lastSynced = MutableStateFlow(prefs.lastAddonSync)
+    /** When add-ons were last pulled from the Stremio account (millis), 0 = never. */
+    val lastSynced: StateFlow<Long> = _lastSynced.asStateFlow()
+
+    /** Pull the account's add-ons again if it has been a while, e.g. when the app comes back to the front. */
+    fun syncIfStale(maxAgeMs: Long = 10 * 60_000L) {
+        if (_session.value == null || _refreshing.value) return
+        if (System.currentTimeMillis() - _lastSynced.value > maxAgeMs) refreshInBackground()
+    }
+
     private fun <T> readCache(name: String, serializer: kotlinx.serialization.KSerializer<T>): T? = runCatching {
         File(context.filesDir, filePrefix + name).takeIf { it.exists() }?.readText()?.let { StremioJson.decodeFromString(serializer, it) }
     }.getOrNull()
@@ -112,6 +122,11 @@ class Repository(
                 val addons = async { runCatching { loadAddons() }.getOrNull() }
                 val library = async { runCatching { loadLibrary() }.getOrNull() }
                 addons.await()?.takeIf { it.isNotEmpty() }?.let {
+                    if (_session.value != null) {
+                        val now = System.currentTimeMillis()
+                        prefs.lastAddonSync = now
+                        _lastSynced.value = now
+                    }
                     _addons.value = it
                     writeCache("addons.json", ListSerializer(Addon.serializer()), it)
                 }
