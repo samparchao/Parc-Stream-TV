@@ -15,6 +15,8 @@ data class Settings(
     val maxQuality: Int = 1080,
     val sourceOrder: List<String> = listOf("comet", "torrentio"),
     val cachedOnly: Boolean = true,
+    /** 0 = no preference, 1 = prefer remuxes, 2 = avoid them. */
+    val remux: Int = 0,
     val autoStart: Boolean = true,
     val countdownSeconds: Int = 5,
     /** Set by hand in Mbps; null = use the measured speed. */

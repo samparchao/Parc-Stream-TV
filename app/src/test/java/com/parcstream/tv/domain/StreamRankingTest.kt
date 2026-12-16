@@ -162,4 +162,71 @@ class StreamRankingTest {
         assertEquals(listOf("hdr", "sdr", "dv"), order(listOf("HDR10")))
         assertEquals(listOf("sdr", "dv", "hdr"), order(emptyList()))
     }
+
+    @Test fun readsCodecAudioAndRelease() {
+        val info = StreamRanking.parseStream(
+            s("[RD⚡] Comet 2160p", "Film.2023.2160p.BluRay.REMUX.HEVC.HDR.TrueHD.Atmos.7.1\n💾 60 GB"),
+            "Comet",
+        )
+        assertEquals("HEVC", info.codec)
+        assertEquals("Atmos", info.audio)
+        assertEquals("7.1", info.channels)
+        assertEquals("Remux", info.release)
+        assertTrue(info.remux)
+        val web = StreamRanking.parseStream(s("[RD⚡] Comet 1080p", "Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP\n💾 2 GB"), "Comet")
+        assertEquals("H.264", web.codec)
+        assertEquals("DD+", web.audio)
+        assertEquals("5.1", web.channels)
+        assertEquals("WEB-DL", web.release)
+        assertEquals("AV1", StreamRanking.codecOf("Film 1080p AV1 Opus"))
+        assertEquals("DTS-HD", StreamRanking.audioOf("Film.1080p.BluRay.DTS-HD.MA.5.1"))
+        assertEquals("DD", StreamRanking.audioOf("Film.1080p.WEB.AC3"))
+        assertNull(StreamRanking.audioOf("Film.1080p.WEB"))
+    }
+
+    @Test fun mergesSameReleaseFromTwoAddons() {
+        val a = Group("Torrentio", listOf(Stream(name = "[RD+] Torrentio 1080p", description = "Film.2023.1080p.WEB-DL.x264\n💾 2.0 GB", url = "https://a/1", infoHash = "ABCDEF")))
+        val b = Group("Comet", listOf(Stream(name = "[RD⚡] Comet 1080p", description = "📄 Film.2023.1080p.WEB-DL.x264\n💾 2.0 GB", url = "https://b/1", infoHash = "abcdef")))
+        val result = StreamRanking.rank(listOf(a, b), defaults, series)
+        assertEquals(1, result.ranked.size)
+        assertEquals(1, result.duplicatesHidden)
+        // Comet is first in the source order, so its copy is kept.
+        assertEquals("comet", result.ranked[0].info.source)
+    }
+
+    @Test fun mergesSameFileNameAndSizeButNotDifferentSizes() {
+        val a = Group("Torrentio", listOf(
+            Stream(name = "[RD+] Torrentio 1080p", description = "Film.2023.1080p.WEB-DL.x264\n💾 2.0 GB", url = "https://a/1"),
+            Stream(name = "[RD+] Torrentio 1080p", description = "Film.2023.1080p.WEB-DL.x264.PROPER\n💾 3.5 GB", url = "https://a/2"),
+        ))
+        val b = Group("Comet", listOf(Stream(name = "[RD⚡] Comet 1080p", description = "📄 Film.2023.1080p.WEB-DL.x264\n💾 2.0 GB", url = "https://b/1")))
+        val result = StreamRanking.rank(listOf(a, b), defaults, series)
+        assertEquals(2, result.ranked.size)
+        assertEquals(1, result.duplicatesHidden)
+        // Streams with no hash and no size are never merged.
+        val bare = Group("X", listOf(Stream(name = "a 1080p", description = "same", url = "https://c/1"), Stream(name = "a 1080p", description = "same", url = "https://c/2")))
+        assertEquals(2, StreamRanking.rank(listOf(bare), defaults.copy(cachedOnly = false), series).ranked.size)
+    }
+
+    @Test fun remuxPreferenceOnlyBreaksTiesWithinQuality() {
+        val group = Group("Comet", listOf(
+            s("[RD⚡] Comet 1080p", "Film.2023.1080p.WEB-DL.x264\n💾 2 GB"),
+            s("[RD⚡] Comet 1080p", "Film.2023.1080p.BluRay.REMUX.AVC\n💾 8 GB"),
+        ))
+        val fast = Context("movie", 120.0, 100.0)
+        assertTrue(StreamRanking.rank(listOf(group), defaults.copy(remux = 1), fast).ranked[0].info.remux)
+        assertEquals(false, StreamRanking.rank(listOf(group), defaults.copy(remux = 2), fast).ranked[0].info.remux)
+    }
+
+    @Test fun sinksCodecsTheTvCannotDecodeAndPrefersBetterAudio() {
+        val group = Group("Comet", listOf(
+            s("[RD⚡] Comet 1080p", "Film.2023.1080p.WEB-DL.AV1.AAC\n💾 1 GB"),
+            s("[RD⚡] Comet 1080p", "Film.2023.1080p.WEB-DL.x264.AAC\n💾 2 GB"),
+            s("[RD⚡] Comet 1080p", "Film.2023.1080p.WEB-DL.x264.DDP5.1\n💾 2.2 GB"),
+        ))
+        val ranked = StreamRanking.rank(listOf(group), defaults, Context("movie", 120.0, 100.0, unsupportedCodecs = setOf("AV1"))).ranked
+        assertEquals("AV1", ranked.last().info.codec)
+        assertEquals("DD+", ranked[0].info.audio)
+        assertTrue(StreamRanking.describeAll(ranked)[0].detail.contains("H.264"))
+    }
 }

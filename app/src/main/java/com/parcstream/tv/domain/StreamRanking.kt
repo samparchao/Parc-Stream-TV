@@ -26,7 +26,19 @@ object StreamRanking {
         val lastUsed: Boolean,
         val bitrate: Double? = null,
         val fit: Fit = Fit.UNKNOWN,
-    )
+        /** "HEVC", "AV1" or "H.264"; null when the name doesn't say. */
+        val codec: String? = null,
+        /** Best audio format named, e.g. "Atmos", "TrueHD", "DTS-HD", "DD+", "AAC". */
+        val audio: String? = null,
+        /** Channel layout, e.g. "7.1", "5.1". */
+        val channels: String? = null,
+        /** "Remux", "BluRay", "WEB-DL", "WEBRip", "HDTV" or "CAM". */
+        val release: String? = null,
+        /** Duplicate key: the torrent hash, or the file name plus size. Null when there isn't enough to tell. */
+        val dupKey: String? = null,
+    ) {
+        val remux: Boolean get() = release == "Remux"
+    }
 
     data class Entry(val stream: Stream, val addonName: String, val info: Info, val groupIndex: Int, val position: Int)
 
@@ -41,7 +53,14 @@ object StreamRanking {
         val stream: Stream get() = entry.stream
     }
 
-    data class Ranked(val ranked: List<Entry>, val hiddenAboveMax: Int, val hiddenUncached: Int, val total: Int)
+    data class Ranked(
+        val ranked: List<Entry>,
+        val hiddenAboveMax: Int,
+        val hiddenUncached: Int,
+        val total: Int,
+        /** Same release offered by more than one add-on; only the best copy is kept. */
+        val duplicatesHidden: Int = 0,
+    )
 
     data class Group(val addonName: String, val streams: List<Stream>)
 
@@ -51,6 +70,8 @@ object StreamRanking {
         val cachedOnly: Boolean = true,
         /** ISO 639-2 language to prefer, e.g. "eng"; streams that are only in other languages sink. */
         val language: String? = "eng",
+        /** 0 = no preference, 1 = prefer remuxes, 2 = avoid them (they are huge). Only breaks ties within a quality. */
+        val remux: Int = 0,
     )
 
     data class Context(
@@ -61,6 +82,8 @@ object StreamRanking {
         val displayHdr: List<String>? = null,
         /** Stream URL or name last played for this title, jumps the queue if it fits. */
         val lastUsedKey: String? = null,
+        /** Video codecs the TV has no decoder for ("AV1", "HEVC"); those streams sink. */
+        val unsupportedCodecs: Set<String> = emptySet(),
     )
 
     private val QUALITY_PATTERNS = listOf(
@@ -74,6 +97,61 @@ object StreamRanking {
     private val HDR = Regex("\\b(hdr10?\\+?|dolby ?vision|dv)\\b", RegexOption.IGNORE_CASE)
     private val DV = Regex("\\b(dolby ?vision|dv)\\b", RegexOption.IGNORE_CASE)
     private val PLAIN_HDR = Regex("\\bhdr", RegexOption.IGNORE_CASE)
+
+    private val CODECS = listOf(
+        "AV1" to Regex("\\bav1\\b", RegexOption.IGNORE_CASE),
+        "HEVC" to Regex("\\b(hevc|[xh]\\.?265)\\b", RegexOption.IGNORE_CASE),
+        "H.264" to Regex("\\b(avc|[xh]\\.?264)\\b", RegexOption.IGNORE_CASE),
+    )
+
+    /** Best first; the index is the audio rank. */
+    private val AUDIO = listOf(
+        "Atmos" to Regex("\\batmos\\b", RegexOption.IGNORE_CASE),
+        "TrueHD" to Regex("\\btrue[ .-]?hd\\b", RegexOption.IGNORE_CASE),
+        "DTS-X" to Regex("\\bdts[ .:-]?x\\b", RegexOption.IGNORE_CASE),
+        "DTS-HD" to Regex("\\bdts[ .-]?(hd|ma)\\b", RegexOption.IGNORE_CASE),
+        "DTS" to Regex("\\bdts\\b", RegexOption.IGNORE_CASE),
+        "DD+" to Regex("\\b(ddp|dd\\+|e[ .-]?ac-?3|eac3)(?=[\\s.\\d]|$)", RegexOption.IGNORE_CASE),
+        "DD" to Regex("\\b(dd|ac-?3)(?=[\\s.\\d]|$)", RegexOption.IGNORE_CASE),
+        "AAC" to Regex("\\baac\\b", RegexOption.IGNORE_CASE),
+    )
+
+    private val CHANNELS = Regex("(?<!\\d)([2578])[ .]([01])(?![\\d])")
+
+    private val RELEASES = listOf(
+        "Remux" to Regex("\\bremux\\b", RegexOption.IGNORE_CASE),
+        "CAM" to Regex("\\b(cam|camrip|hdcam|ts|telesync|hdts)\\b", RegexOption.IGNORE_CASE),
+        "WEB-DL" to Regex("\\bweb[ .-]?dl\\b", RegexOption.IGNORE_CASE),
+        "WEBRip" to Regex("\\bweb[ .-]?rip\\b", RegexOption.IGNORE_CASE),
+        "BluRay" to Regex("\\b(blu[ .-]?ray|bdrip|brrip)\\b", RegexOption.IGNORE_CASE),
+        "HDTV" to Regex("\\bhdtv\\b", RegexOption.IGNORE_CASE),
+        "WEB-DL" to Regex("\\bweb\\b", RegexOption.IGNORE_CASE),
+    )
+
+    fun codecOf(text: String): String? = CODECS.firstOrNull { it.second.containsMatchIn(text) }?.first
+
+    fun audioOf(text: String): String? = AUDIO.firstOrNull { it.second.containsMatchIn(text) }?.first
+
+    private fun audioRank(audio: String?) = audio?.let { name -> AUDIO.indexOfFirst { it.first == name } }?.takeIf { it >= 0 }?.let { AUDIO.size - it } ?: 0
+
+    fun channelsOf(text: String): String? = CHANNELS.find(text)?.let { "${it.groupValues[1]}.${it.groupValues[2]}" }
+
+    fun releaseOf(text: String): String? = RELEASES.firstOrNull { it.second.containsMatchIn(text) }?.first
+
+    /**
+     * Two add-ons often list the same release. The torrent hash identifies it exactly; failing that the same
+     * file name with the same size (to the nearest 0.1 GB) does. Without either, nothing is merged.
+     */
+    fun dupKeyOf(stream: Stream, size: Size?): String? {
+        stream.infoHash?.takeIf { it.isNotBlank() }?.let { return "hash:" + it.lowercase() }
+        val hintName = stream.behaviorHints?.filename
+        val name = hintName
+            ?: Regex("📄\\s*(.+)").find(stream.description.orEmpty())?.groupValues?.get(1)
+            ?: stream.description?.lineSequence()?.firstOrNull()
+        val normalised = name?.lowercase()?.filter { it.isLetterOrDigit() }.orEmpty()
+        if (normalised.length < 12 || size == null) return null
+        return "file:$normalised:${Math.round(size.bytes / (1024.0 * 1024 * 1024) * 10)}"
+    }
 
     private const val UNKNOWN_BUDGET_MBPS = 12.0
     private const val HEADROOM = 0.65
@@ -132,11 +210,17 @@ object StreamRanking {
     fun parseStream(stream: Stream, addonName: String, lastUsedKey: String? = null): Info {
         val text = stream.text
         val source = sourceOf(addonName)
+        val size = sizeOf(text) ?: stream.behaviorHints?.videoSize?.let { Size(it.toDouble(), humanSize(it)) }
         return Info(
             quality = qualityOf(text),
             cached = cachedOf(text),
             debrid = debridOf(text),
-            size = sizeOf(text) ?: stream.behaviorHints?.videoSize?.let { Size(it.toDouble(), humanSize(it)) },
+            size = size,
+            codec = codecOf(text),
+            audio = audioOf(text),
+            channels = channelsOf(text),
+            release = releaseOf(text),
+            dupKey = dupKeyOf(stream, size),
             hdr = HDR.containsMatchIn(text),
             dvOnly = DV.containsMatchIn(text) && !PLAIN_HDR.containsMatchIn(text),
             source = source,
@@ -204,9 +288,18 @@ object StreamRanking {
         fun cachedRank(cached: Boolean?) = when (cached) { true -> 0; null -> 1; false -> 2 }
         fun b(value: Boolean) = if (value) 1 else 0
 
+        fun codecOk(entry: Entry) = entry.info.codec == null || entry.info.codec !in context.unsupportedCodecs
+
+        // The same release from two add-ons: keep the copy that is cached, then from the preferred source.
+        val keepers = all.filter { it.info.dupKey != null }.groupBy { it.info.dupKey }.mapValues { (_, copies) ->
+            copies.sortedWith(compareBy<Entry>({ cachedRank(it.info.cached) }, { sourceRank(it) }, { it.position })).first()
+        }
+        val unique = all.filter { entry -> entry.info.dupKey == null || keepers[entry.info.dupKey] === entry }
+        val duplicatesHidden = all.size - unique.size
+
         var hiddenAboveMax = 0
         var hiddenUncached = 0
-        val visible = all.filter { entry ->
+        val visible = unique.filter { entry ->
             when {
                 entry.info.quality != null && entry.info.quality > prefs.maxQuality -> { hiddenAboveMax++; false }
                 prefs.cachedOnly && entry.info.cached == false -> { hiddenUncached++; false }
@@ -225,13 +318,17 @@ object StreamRanking {
                 Languages.mismatch(a.stream.text, prefs.language) - Languages.mismatch(c.stream.text, prefs.language),
                 b(fits(c)) - b(fits(a)),
                 b(showable(c)) - b(showable(a)),
+                b(codecOk(c)) - b(codecOk(a)),
+                b(c.info.release != "CAM") - b(a.info.release != "CAM"),
                 (c.info.quality ?: 0) - (a.info.quality ?: 0),
+                when (prefs.remux) { 1 -> b(c.info.remux) - b(a.info.remux); 2 -> b(a.info.remux) - b(c.info.remux); else -> 0 },
+                audioRank(c.info.audio) - audioRank(a.info.audio),
                 a.info.fit.rank - c.info.fit.rank,
                 sourceRank(a) - sourceRank(c),
                 a.position - c.position,
             ).firstOrNull { it != 0 } ?: 0
         }
-        return Ranked(sorted, hiddenAboveMax, hiddenUncached, all.size)
+        return Ranked(sorted, hiddenAboveMax, hiddenUncached, all.size, duplicatesHidden)
     }
 
     private fun speedOf(info: Info) = when {
@@ -245,7 +342,14 @@ object StreamRanking {
         entry = entry,
         label = label,
         quality = qualityLabel(entry.info.quality),
-        detail = listOfNotNull(entry.info.sourceName, entry.info.size?.label, if (entry.info.hdr) "HDR" else null).joinToString(" · "),
+        detail = listOfNotNull(
+            entry.info.sourceName,
+            entry.info.size?.label,
+            entry.info.release,
+            entry.info.codec,
+            if (entry.info.hdr) "HDR" else null,
+            listOfNotNull(entry.info.audio, entry.info.channels).joinToString(" ").ifBlank { null },
+        ).joinToString(" · "),
         speed = speedOf(entry.info),
         ready = entry.info.cached != false && entry.info.fit != Fit.TOO_BIG,
     )

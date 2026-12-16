@@ -33,6 +33,16 @@ object DeviceCapabilities {
         }
     }
 
+    /** Video codecs ("AV1", "HEVC") with no decoder on this TV, so those streams can be ranked down. */
+    fun unsupportedVideoCodecs(): Set<String> = runCatching {
+        val types = android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
+            .filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toSet()
+        buildSet {
+            if ("video/av01" !in types) add("AV1")
+            if ("video/hevc" !in types) add("HEVC")
+        }
+    }.getOrDefault(emptySet())
+
     /** Surround formats the receiver or soundbar takes as a passthrough bitstream. */
     fun passthroughFormats(context: Context): List<String> {
         val result = mutableListOf<String>()
