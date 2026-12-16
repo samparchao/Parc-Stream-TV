@@ -181,6 +181,14 @@ fun SettingsScreen() {
             }
             item {
                 SettingRow(
+                    "Remux releases",
+                    onClick = { change { it.copy(remux = (it.remux + 1) % 3) } },
+                    description = "Remuxes are untouched Blu-ray copies: best quality, but very large. Only breaks ties between streams of the same quality.",
+                    value = when (settings.remux) { 1 -> "Prefer"; 2 -> "Avoid"; else -> "No preference" },
+                )
+            }
+            item {
+                SettingRow(
                     "Your internet speed",
                     onClick = { change { it.copy(connectionMbps = SPEEDS.next(it.connectionMbps)) } },
                     description = "Files too big for this speed move down the list, so playback doesn't stop to buffer.",

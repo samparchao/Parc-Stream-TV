@@ -99,11 +99,12 @@ internal fun rankedStreams(vm: StreamsState, videoId: String, type: String, show
     val connection = settings.connectionMbps ?: measured
     val runtime = StreamRanking.parseRuntime(runtimeText)
     val displayHdr = remember { com.parcstream.tv.player.DeviceCapabilities.hdrTypes(app.context) }
+    val unsupportedCodecs = remember { com.parcstream.tv.player.DeviceCapabilities.unsupportedVideoCodecs() }
     return remember(vm.groups, settings, connection, runtime) {
         StreamRanking.rank(
             vm.groups,
-            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language),
-            StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(showId)),
+            StreamRanking.Prefs(settings.maxQuality, settings.sourceOrder, settings.cachedOnly, settings.language, settings.remux),
+            StreamRanking.Context(type, runtime, connection, displayHdr, repo.prefs.lastStreamKey(showId), unsupportedCodecs),
         )
     }
 }
