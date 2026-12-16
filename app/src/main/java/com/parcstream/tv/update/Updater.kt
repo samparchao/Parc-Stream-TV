@@ -46,7 +46,6 @@ class Updater(private val context: Context, private val prefs: Prefs) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    /** Version names such as "0.10.2" or "v0.2.0-beta": compare the numeric parts. */
     /** Set once per new version, right after start-up finds it; null once answered. */
     private val _prompt = MutableStateFlow<UpdateState.Available?>(null)
     val prompt: StateFlow<UpdateState.Available?> = _prompt.asStateFlow()
@@ -55,6 +54,7 @@ class Updater(private val context: Context, private val prefs: Prefs) {
 
     fun installFromPrompt() { _prompt.value = null; install() }
 
+    /** Version names such as "0.10.2" or "v0.2.0-beta": compare the numeric parts. */
     fun isNewer(latest: String, current: String): Boolean {
         fun parts(v: String) = v.removePrefix("v").removePrefix("V").split('.', '-').map { it.toIntOrNull() ?: 0 }
         val a = parts(latest)
