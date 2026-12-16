@@ -64,7 +64,7 @@ private fun speedLabel(mbps: Double?, measured: Double?) = when (mbps) {
 private fun <T> List<T>.next(current: T): T = this[(indexOf(current) + 1).mod(size)]
 
 private enum class Category(val label: String) {
-    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Appearance("Appearance"), Addons("Add-ons"), Keys("API keys"), About("About and updates")
+    Account("Account"), Streams("Choosing a stream"), Tv("TV and sound"), Watching("Watching"), Appearance("Appearance"), Addons("Add-ons"), HomeScreen("Home screen"), Keys("API keys"), About("About and updates")
 }
 
 /** One entry in the left-hand list. Focusing it shows its settings on the right. */
@@ -340,6 +340,16 @@ fun SettingsScreen() {
                     value = com.parcstream.tv.player.SubtitleStyle.POSITIONS.getOrElse(settings.subtitlePosition) { "Normal" })
             }
             }
+            if (category == Category.HomeScreen) {
+            item {
+                SettingRow(
+                    "Home rows",
+                    onClick = { app.navigator.open(Screen.HomeRows) },
+                    description = "Choose which rows Home shows, put them in your order and rename them. Your MDBList lists appear here too once you add a key.",
+                    value = "Customise",
+                )
+            }
+            }
             if (category == Category.Keys) {
             item { PhoneEntryCard(repo) }
             item {
@@ -367,6 +377,17 @@ fun SettingsScreen() {
                     note = activation,
                     check = { k -> repo.ratings.check(k) },
                     benefit = "Rotten Tomatoes and Metacritic scores appear next to IMDb on posters' info and details.",
+                )
+            }
+            item {
+                KeyCard(
+                    title = "Curated lists and more scores",
+                    service = "MDBList",
+                    steps = "1. Make a free account at mdblist.com.\n2. Open your Preferences page and copy the API key.\n3. Paste it here.",
+                    value = settings.mdblistKey,
+                    onChange = { v -> change { it.copy(mdblistKey = v.trim()) } },
+                    check = { k -> repo.mdblist.check(k) },
+                    benefit = "Your MDBList lists appear as rows on Home, and Letterboxd scores show next to IMDb.",
                 )
             }
             item {
@@ -574,11 +595,12 @@ private fun syncedAgo(at: Long): String {
 @Composable
 private fun PhoneEntryCard(repo: com.parcstream.tv.data.Repository) {
     val server = remember {
-        com.parcstream.tv.data.KeyServer { omdb, tmdb ->
+        com.parcstream.tv.data.KeyServer { omdb, tmdb, mdb ->
             repo.prefs.update { st ->
                 st.copy(
                     omdbKey = omdb?.let { cleanOmdbKey(it) } ?: st.omdbKey,
                     tmdbKey = tmdb ?: st.tmdbKey,
+                    mdblistKey = mdb ?: st.mdblistKey,
                 )
             }
         }

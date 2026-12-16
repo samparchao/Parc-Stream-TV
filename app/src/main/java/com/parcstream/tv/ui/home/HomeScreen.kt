@@ -58,7 +58,25 @@ sealed class HomeRow(val key: String) {
     data class Because(val seed: LibraryItem) : HomeRow("because:${seed.id}")
     data class Catalog(val addon: Addon, val catalog: ManifestCatalog) :
         HomeRow("cat:${addon.transportUrl}:${catalog.type}:${catalog.id}")
+    data class Mdb(val list: com.parcstream.tv.data.MdbList) : HomeRow("mdb:${list.id}")
 }
+
+/** Every row that can appear on Home, as (key, default title): what the "Home rows" screen lists. */
+fun homeRowEntries(addons: List<Addon>, seed: LibraryItem?, mdbLists: List<com.parcstream.tv.data.MdbList>): List<Pair<String, String>> = buildList {
+    add("continue" to "Continue watching")
+    add("upnext" to "Up next")
+    if (seed != null) add(HomeRow.Because(seed).key to "Because you watched ${seed.name}")
+    addons.forEach { addon ->
+        addon.manifest.catalogs.filter { it.isBoardCatalog && (it.type == "movie" || it.type == "series") }
+            .forEach { add(HomeRow.Catalog(addon, it).let { r -> r.key to rowTitle(r) }) }
+    }
+    mdbLists.forEach { add(HomeRow.Mdb(it).key to it.name) }
+}
+
+/** The library item the "Because you watched" row is built from. */
+fun homeSeed(library: List<LibraryItem>): LibraryItem? =
+    library.filter { it.id.startsWith("tt") && (it.type == "movie" || it.type == "series") && it.state.lastWatched != null }
+        .maxByOrNull { it.state.lastWatched ?: "" }
 
 /** What the hero shows: a title plus the tag line above it. */
 data class HeroState(val meta: MetaPreview, val tag: String?)
@@ -119,7 +137,10 @@ fun HomeScreen() {
             value = found.sortedByDescending { it.second.released ?: "" }
         }
     }
-    val rows = remember(addons, continueWatching.isNotEmpty(), seed?.id, upNext) {
+    val layout by repo.prefs.homeLayout.collectAsState()
+    val mdbKey = settings.mdblistKey
+    val mdbLists by produceState<List<com.parcstream.tv.data.MdbList>>(emptyList(), mdbKey) { value = repo.mdblist.lists(mdbKey).take(8) }
+    val baseRows = remember(addons, continueWatching.isNotEmpty(), seed?.id, upNext, mdbLists) {
         buildList {
             if (continueWatching.isNotEmpty()) add(HomeRow.Continue)
             if (upNext.isNotEmpty()) add(HomeRow.UpNext(upNext))
@@ -128,7 +149,12 @@ fun HomeScreen() {
                 addon.manifest.catalogs.filter { it.isBoardCatalog && (it.type == "movie" || it.type == "series") }
                     .forEach { add(HomeRow.Catalog(addon, it)) }
             }
+            mdbLists.forEach { add(HomeRow.Mdb(it)) }
         }
+    }
+    // The user's choices: hidden rows drop out, the saved order wins, new rows go last.
+    val rows = remember(baseRows, layout) {
+        baseRows.filter { it.key !in layout.hidden }.sortedBy { r -> layout.order.indexOf(r.key).let { if (it < 0) Int.MAX_VALUE else it } }
     }
 
     // The hero follows focus, after a short pause so fast scrolling doesn't load every backdrop.
@@ -244,7 +270,7 @@ fun HomeScreen() {
                             HomeRow.Continue -> {
                               var cwFocus by remember { mutableStateOf<String?>(null) }
                               CardRow(
-                                title = "Continue watching",
+                                title = layout.names["continue"] ?: "Continue watching",
                                 items = continueWatching,
                                 key = { it.id },
                                 modifier = Modifier.onFocusChanged { if (!it.hasFocus) cwFocus = null }.padding(bottom = 16.dp),
@@ -265,7 +291,7 @@ fun HomeScreen() {
                             is HomeRow.UpNext -> {
                                 var upFocus by remember { mutableStateOf<String?>(null) }
                                 CardRow(
-                                    title = "Up next",
+                                    title = layout.names["upnext"] ?: "Up next",
                                     items = row.items,
                                     key = { it.first.id },
                                     modifier = Modifier.onFocusChanged { if (!it.hasFocus) upFocus = null }.padding(bottom = 16.dp),
@@ -284,10 +310,13 @@ fun HomeScreen() {
                                     )
                                 }
                             }
-                            is HomeRow.Because -> BecauseRow(row.seed, index, onRowFocus, { heroTarget = it }) { meta, first ->
+                            is HomeRow.Because -> BecauseRow(row.seed, index, onRowFocus, { heroTarget = it }, layout.names[row.key]) { meta, first ->
                                 Modifier.restorable(meta.id, first)
                             }
-                            is HomeRow.Catalog -> CatalogRow(row, onRowFocus, { heroTarget = it }) { meta, first ->
+                            is HomeRow.Catalog -> CatalogRow(row, onRowFocus, { heroTarget = it }, layout.names[row.key]) { meta, first ->
+                                Modifier.restorable(meta.id, first && index == 0)
+                            }
+                            is HomeRow.Mdb -> MdbRow(row, mdbKey, layout.names[row.key], onRowFocus, { heroTarget = it }) { meta, first ->
                                 Modifier.restorable(meta.id, first && index == 0)
                             }
                         }
@@ -310,6 +339,7 @@ private fun CatalogRow(
     row: HomeRow.Catalog,
     onRowFocus: () -> Unit,
     onHero: (HeroState) -> Unit,
+    customTitle: String?,
     restorable: @Composable (MetaPreview, Boolean) -> Modifier,
 ) {
     val app = app()
@@ -318,7 +348,7 @@ private fun CatalogRow(
     }
     val list = items ?: return
     if (list.isEmpty()) return
-    val title = rowTitle(row)
+    val title = customTitle ?: rowTitle(row)
     val library by app.repository.library.collectAsState()
     val progress = remember(library) { library.filter { it.state.timeOffset > 0 }.associate { it.id to it.progress } }
     val watchedIds by app.repository.seen.collectAsState()
@@ -337,7 +367,7 @@ private fun CatalogRow(
     }
 }
 
-private fun rowTitle(row: HomeRow.Catalog): String {
+fun rowTitle(row: HomeRow.Catalog): String {
     val name = row.catalog.name?.takeIf { it.isNotBlank() } ?: row.catalog.id.replaceFirstChar { it.uppercase() }
     val type = if (row.catalog.type == "movie") "Movies" else "Series"
     val addon = row.addon.manifest.name.takeIf { !row.addon.flags.official && it.isNotBlank() && it != "Cinemeta" }
@@ -353,6 +383,7 @@ private fun BecauseRow(
     @Suppress("UNUSED_PARAMETER") index: Int,
     onRowFocus: () -> Unit,
     onHero: (HeroState) -> Unit,
+    customTitle: String?,
     restorable: @Composable (MetaPreview, Boolean) -> Modifier,
 ) {
     val app = app()
@@ -371,7 +402,7 @@ private fun BecauseRow(
             .take(20)
     }
     if (items.isEmpty()) return
-    CardRow(title = "Because you watched ${seed.name}", items = items, key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
+    CardRow(title = customTitle ?: "Because you watched ${seed.name}", items = items, key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
         PosterCard(
             meta = meta,
             onClick = { app.navigator.open(Screen.Details(meta)) },
@@ -379,6 +410,32 @@ private fun BecauseRow(
             onFocus = {
                 onRowFocus()
                 onHero(HeroState(meta, listOfNotNull(typeLabel(meta.type), meta.genres?.firstOrNull()).joinToString(" · ")))
+            },
+        )
+    }
+}
+
+/** A curated list from MDBList. */
+@Composable
+private fun MdbRow(
+    row: HomeRow.Mdb,
+    key: String,
+    customTitle: String?,
+    onRowFocus: () -> Unit,
+    onHero: (HeroState) -> Unit,
+    restorable: @Composable (MetaPreview, Boolean) -> Modifier,
+) {
+    val app = app()
+    val items by produceState<List<MetaPreview>>(emptyList(), row.key, key) { value = app.repository.mdblist.items(row.list.id, key) }
+    if (items.isEmpty()) return
+    CardRow(title = customTitle ?: row.list.name, items = items, key = { it.id }, modifier = Modifier.padding(bottom = 16.dp)) { meta ->
+        PosterCard(
+            meta = meta,
+            onClick = { app.navigator.open(Screen.Details(meta)) },
+            modifier = restorable(meta, meta == items.first()),
+            onFocus = {
+                onRowFocus()
+                onHero(HeroState(meta, listOfNotNull(typeLabel(meta.type), meta.releaseInfo).joinToString(" · ")))
             },
         )
     }

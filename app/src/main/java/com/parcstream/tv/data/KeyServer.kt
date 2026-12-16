@@ -11,7 +11,7 @@ import kotlin.concurrent.thread
  * pasted from a phone instead of typed with the TV remote. The address carries a random
  * token, and the server stops as soon as the page closes.
  */
-class KeyServer(private val onKeys: (omdb: String?, tmdb: String?) -> Unit) {
+class KeyServer(private val onKeys: (omdb: String?, tmdb: String?, mdblist: String?) -> Unit) {
     private var server: ServerSocket? = null
     private val token = (1..6).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
 
@@ -59,7 +59,7 @@ class KeyServer(private val onKeys: (omdb: String?, tmdb: String?) -> Unit) {
                 val (k, v) = pair.split('=', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                 k to URLDecoder.decode(v, "UTF-8").trim()
             }.toMap()
-            onKeys(fields["omdb"]?.ifEmpty { null }, fields["tmdb"]?.ifEmpty { null })
+            onKeys(fields["omdb"]?.ifEmpty { null }, fields["tmdb"]?.ifEmpty { null }, fields["mdb"]?.ifEmpty { null })
             respond(out, 200, page("Saved. You can look at your TV now: it checks the keys and shows the result."))
         } else respond(out, 200, page(null))
     }
@@ -78,6 +78,7 @@ button{width:100%;padding:14px;border:0;border-radius:10px;background:#f5b640;co
 <h2>Parc Stream keys</h2>${if (message != null) "<p>$message</p>" else ""}
 <form method=post><label>OMDb key (Rotten Tomatoes scores)</label><input name=omdb autocomplete=off autocapitalize=off>
 <label>TMDB key (In cinemas)</label><input name=tmdb autocomplete=off autocapitalize=off>
+<label>MDBList key (lists, Letterboxd)</label><input name=mdb autocomplete=off autocapitalize=off>
 <button>Send to TV</button><p><small>Leave a box empty to keep what is already on the TV.</small></p></form></body></html>"""
 
     private fun localAddress(): String? = runCatching {

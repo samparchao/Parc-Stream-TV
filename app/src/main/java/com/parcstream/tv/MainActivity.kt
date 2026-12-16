@@ -106,6 +106,7 @@ private fun ParcRoot() {
             Screen.Search -> com.parcstream.tv.ui.browse.SearchScreen()
             Screen.Settings -> com.parcstream.tv.ui.settings.SettingsScreen()
             Screen.Addons -> com.parcstream.tv.ui.addons.AddonsScreen()
+            Screen.HomeRows -> com.parcstream.tv.ui.settings.HomeRowsScreen()
             Screen.NewThisWeek -> com.parcstream.tv.ui.browse.NewThisWeekScreen()
             Screen.Profiles -> com.parcstream.tv.ui.profiles.ProfilesScreen()
             is Screen.Person -> com.parcstream.tv.ui.details.PersonScreen(screen)
