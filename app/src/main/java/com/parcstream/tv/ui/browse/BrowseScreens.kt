@@ -66,7 +66,7 @@ import com.parcstream.tv.ui.theme.Type
 
 /** Title, rating and description of the poster under focus, so browsing always shows what you're looking at. */
 @Composable
-private fun FocusInfo(meta: MetaPreview?, modifier: Modifier = Modifier) {
+private fun rememberFocusMeta(meta: MetaPreview?): MetaPreview? {
     val app = app()
     val addons by app.repository.addons.collectAsState()
     val full by produceState(meta, meta) {
@@ -77,16 +77,24 @@ private fun FocusInfo(meta: MetaPreview?, modifier: Modifier = Modifier) {
             }
         }
     }
-    val shown = full
+    return full
+}
+
+/** Full-bleed fanart behind the top bar and info, fading into the page on the left and at the bottom. */
+@Composable
+private fun BrowseBackdrop(shown: MetaPreview?) {
+    com.parcstream.tv.ui.components.HeroBackdrop(
+        shown?.let { com.parcstream.tv.ui.components.Art.backdrop(it.id, it.background) },
+        height = 300.dp,
+        startFraction = 0.2f,
+    )
+}
+
+@Composable
+private fun FocusInfo(shown: MetaPreview?, modifier: Modifier = Modifier) {
     // Fixed height, so moving focus never shifts the rows below.
-    androidx.compose.foundation.layout.Box(modifier.fillMaxWidth().height(172.dp)) {
+    androidx.compose.foundation.layout.Box(modifier.fillMaxWidth().height(150.dp)) {
         if (shown != null) {
-            // Fanart fades in from the right and into the background, like the Home hero.
-            com.parcstream.tv.ui.components.HeroBackdrop(
-                com.parcstream.tv.ui.components.Art.backdrop(shown.id, shown.background),
-                height = 172.dp,
-                startFraction = 0.3f,
-            )
             androidx.compose.animation.Crossfade(targetState = shown, animationSpec = androidx.compose.animation.core.tween(250), label = "focusInfo") { m ->
                 Column(Modifier.fillMaxWidth(0.55f).padding(start = ScreenPadding, top = 6.dp)) {
                     val logo = com.parcstream.tv.ui.components.Art.logo(m.id, m.logo)
@@ -236,6 +244,9 @@ fun BrowseScreen(screen: Screen, type: String) {
         }
         return
     }
+    val gridShown = rememberFocusMeta(focusedMeta ?: items?.firstOrNull())
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    BrowseBackdrop(gridShown)
     Column(Modifier.fillMaxSize()) {
         TopBar(screen, onOpen = app.navigator::open)
         if (sources.size > 1) {
@@ -260,7 +271,7 @@ fun BrowseScreen(screen: Screen, type: String) {
             items == null -> CenterMessage("Loading…")
             items!!.isEmpty() -> CenterMessage("Nothing here.")
             else -> {
-                FocusInfo(focusedMeta ?: items!!.firstOrNull())
+                FocusInfo(gridShown)
                 if (loadFailed) {
                     Row(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("Couldn't load more titles.", style = Type.body, color = Parc.TextMuted)
@@ -270,6 +281,7 @@ fun BrowseScreen(screen: Screen, type: String) {
                 PosterGrid(items!!, gridState, progress, watchedIds, onFocus = { focusedMeta = it }, onEnd = { scope.launch { loadMore() } })
             }
         }
+    }
     }
 }
 
@@ -495,13 +507,21 @@ private fun BrowseOverview(
     val repo = app.repository
     val genreSource = sources.indexOfFirst { it.second.genres.isNotEmpty() }
     var focusedMeta by remember { mutableStateOf<MetaPreview?>(null) }
+    // Before anything is focused, show the first title of the first list instead of an empty hero.
+    val first = sources.firstOrNull()
+    val firstList by produceState<List<MetaPreview>?>(null, first?.first?.transportUrl, first?.second?.id) {
+        value = first?.let { (a, c) -> runCatching { repo.catalogs.catalog(a, type, c.id, emptyMap()) }.getOrNull() }
+    }
+    val overviewShown = rememberFocusMeta(focusedMeta ?: firstList?.firstOrNull())
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    BrowseBackdrop(overviewShown)
     Column(Modifier.fillMaxSize()) {
         TopBar(screen, onOpen = app.navigator::open)
         if (sources.isEmpty()) {
             CenterMessage("None of your add-ons have a $type catalog.")
             return
         }
-        FocusInfo(focusedMeta)
+        FocusInfo(overviewShown)
         LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 120.dp)) {
             item(key = "jump") {
                 // One slim row: the lists as solid chips, a divider, then the genres as quiet text.
@@ -557,5 +577,6 @@ private fun BrowseOverview(
                 }
             }
         }
+    }
     }
 }
