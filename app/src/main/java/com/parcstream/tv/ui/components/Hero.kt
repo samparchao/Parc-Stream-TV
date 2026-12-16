@@ -159,21 +159,18 @@ fun HeroText(
 @Composable
 fun Facts(meta: MetaPreview, qualityBadge: String?, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        meta.imdbRating?.takeIf { it.isNotBlank() }?.let { Text("IMDb $it", style = Type.bodyStrong, color = Color(0xFFF5C518)) }
+        meta.imdbRating?.takeIf { it.isNotBlank() }?.let { RatingValue(it) { ImdbMark() } }
         val app = com.parcstream.tv.ui.app()
         val key = app.repository.prefs.settings.collectAsState().value.omdbKey
         val scores by produceState<com.parcstream.tv.data.Scores?>(null, meta.id, key) { value = app.repository.ratings.scores(meta.id, key) }
         scores?.rottenTomatoes?.let { rt ->
             val fresh = rt.removeSuffix("%").toIntOrNull()?.let { it >= 60 } ?: true
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(12.dp).background(if (fresh) Color(0xFFFA320A) else Color(0xFF6FAE3F), androidx.compose.foundation.shape.CircleShape))
-                Text(rt, style = Type.bodyStrong, color = Parc.Text)
-            }
+            RatingValue(rt) { TomatoMark(fresh) }
         }
         val mdbKey = app.repository.prefs.settings.collectAsState().value.mdblistKey
         val mdb by produceState<com.parcstream.tv.data.MdbScores?>(null, meta.id, mdbKey) { value = app.repository.mdblist.scores(meta.id, mdbKey) }
-        (scores?.metacritic ?: mdb?.metacritic)?.let { Text("Metacritic $it", style = Type.body, color = Parc.TextMuted) }
-        mdb?.letterboxd?.let { Text("Letterboxd $it", style = Type.body, color = Parc.TextMuted) }
+        (scores?.metacritic ?: mdb?.metacritic)?.let { MetacriticMark(it) }
+        mdb?.letterboxd?.let { RatingValue(it) { LetterboxdMark() } }
         meta.year?.let { Text(it, style = Type.body, color = Parc.TextMuted) }
         meta.runtime?.takeIf { it.isNotBlank() }?.let { Text(it, style = Type.body, color = Parc.TextMuted) }
         meta.genres?.take(2)?.takeIf { it.isNotEmpty() }?.let {
