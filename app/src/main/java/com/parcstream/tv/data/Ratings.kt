@@ -53,6 +53,12 @@ class Ratings(context: Context) {
         return found
     }
 
+    /** Opens OMDb's one-time activation link from the email (only ever an omdbapi.com address). True when OMDb accepted it. */
+    suspend fun activate(link: String): Boolean {
+        val url = Regex("https?://(www\\.)?omdbapi\\.com/\\S*", RegexOption.IGNORE_CASE).find(link)?.value ?: return false
+        return runCatching { Http.getText(url.replace("http://", "https://")); true }.getOrDefault(false)
+    }
+
     /** Asks OMDb about a well-known film, so a bad or not-yet-activated key is told apart from "no score". */
     suspend fun check(key: String): KeyCheck {
         if (key.isBlank()) return KeyCheck.Rejected("No key entered.")

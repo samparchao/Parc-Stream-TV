@@ -105,6 +105,7 @@ fun SettingsScreen() {
     var addonMessage by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf(Category.Account) }
     var testing by remember { mutableStateOf(false) }
+    var activation by remember { mutableStateOf<String?>(null) }
     var measured by remember { mutableStateOf(repo.prefs.measuredMbps) }
 
     Column(Modifier.fillMaxSize()) {
@@ -350,7 +351,20 @@ fun SettingsScreen() {
                     service = "OMDb",
                     steps = "1. Get a free key at omdbapi.com/apikey.aspx.\n2. OMDb emails you the key and an activation link. Open the link once to activate it.\n3. Paste the short key here (pasting a link that contains apikey= works too).",
                     value = settings.omdbKey,
-                    onChange = { v -> change { it.copy(omdbKey = cleanOmdbKey(v)) } },
+                    onChange = { v ->
+                        if (v.contains("verifykey", ignoreCase = true)) {
+                            // The email's activation link has no key in it: open it for the user, then ask for the key.
+                            activation = "Activating your key…"
+                            scope.launch {
+                                activation = if (repo.ratings.activate(v)) "Activated. Now paste the short key from the same email (or a link that contains it)."
+                                else "Couldn't open the activation link. Open it in a browser, then paste the key here."
+                            }
+                        } else {
+                            activation = null
+                            change { it.copy(omdbKey = cleanOmdbKey(v)) }
+                        }
+                    },
+                    note = activation,
                     check = { k -> repo.ratings.check(k) },
                     benefit = "Rotten Tomatoes and Metacritic scores appear next to IMDb on posters' info and details.",
                 )
@@ -494,6 +508,7 @@ private fun KeyCard(
     value: String,
     onChange: (String) -> Unit,
     check: suspend (String) -> KeyCheck,
+    note: String? = null,
 ) {
     // null = nothing to check or still typing; the check runs shortly after the last keystroke.
     var status by remember { mutableStateOf<KeyCheck?>(null) }
@@ -534,6 +549,7 @@ private fun KeyCard(
             is KeyCheck.Working -> Text("The key works.", style = Type.body, color = Parc.Accent)
             null -> {}
         }
+        if (note != null) Text(note, style = Type.body, color = Parc.Accent)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (value.isNotBlank()) {
                 com.parcstream.tv.ui.components.ParcButton("Check again", { retry++ })
