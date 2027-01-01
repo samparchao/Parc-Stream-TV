@@ -134,12 +134,12 @@ fun StreamsScreen(screen: Screen.Streams) {
     val picks = remember(ranked) { StreamRanking.pickOptions(ranked.ranked) }
     val allChoices = remember(ranked) { StreamRanking.describeAll(ranked.ranked) }
 
-    fun play(stream: Stream) {
+    fun play(stream: Stream, forced: Boolean = true) {
         vm.stopped = true
         repo.prefs.setLastStreamKey(screen.meta.id, stream.behaviorHints?.bingeGroup ?: stream.url)
         val list = ranked.ranked.map { it.stream }
         val start = item?.takeIf { !screen.fromStart && it.state.videoId == videoId && it.state.timeOffset > 10_000 }?.state?.timeOffset
-        app.navigator.replace(Screen.Player(screen.meta, screen.video, stream, list, start))
+        app.navigator.replace(Screen.Player(screen.meta, screen.video, stream, list, start, forced))
     }
 
     // Countdown: starts once every add-on has answered and stops the moment anyone moves.
@@ -149,7 +149,7 @@ fun StreamsScreen(screen: Screen.Streams) {
     LaunchedEffect(counting, remaining) {
         if (!counting) return@LaunchedEffect
         if (remaining <= 0) {
-            best?.let { play(it.stream) }
+            best?.let { play(it.stream, forced = false) }
             return@LaunchedEffect
         }
         delay(1000)

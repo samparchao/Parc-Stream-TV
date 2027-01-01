@@ -54,6 +54,8 @@ data class Settings(
     val preloadNext: Boolean = true,
     /** Silent trailer behind the hero after a few seconds. */
     val trailerPreview: Boolean = true,
+    /** 0 = fit (keeps the film's shape), 1 = zoom to fill the screen, 2 = stretch. */
+    val pictureMode: Int = 0,
 )
 
 /** The audio and subtitle languages picked for a show, so the next episode starts the same way. */

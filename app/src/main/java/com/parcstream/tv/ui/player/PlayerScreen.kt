@@ -2,7 +2,7 @@ package com.parcstream.tv.ui.player
 
 import android.app.Activity
 import android.view.SurfaceView
-import android.view.ViewGroup
+import android.view.View.MeasureSpec
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -75,7 +75,40 @@ import com.parcstream.tv.ui.theme.Parc
 import com.parcstream.tv.ui.theme.Type
 import kotlinx.coroutines.delay
 
-private enum class MenuKind { None, Audio, Subtitles, Sync, Speed, Sleep }
+private enum class MenuKind { None, Audio, Subtitles, Sync, Speed, Picture, Sleep }
+
+/**
+ * Holds the video surface and gives it the film's own shape: fit keeps it undistorted with black
+ * bars, zoom fills the screen and crops the edges, stretch fills the screen and distorts.
+ */
+private class VideoFrame(context: android.content.Context) : android.widget.FrameLayout(context) {
+    var aspect = 0f
+        set(value) { if (field != value) { field = value; requestLayout() } }
+    var mode = 0
+        set(value) { if (field != value) { field = value; requestLayout() } }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val w = MeasureSpec.getSize(widthSpec)
+        val h = MeasureSpec.getSize(heightSpec)
+        setMeasuredDimension(w, h)
+        var cw = w
+        var ch = h
+        if (aspect > 0f && mode != 2 && w > 0 && h > 0) {
+            val wider = aspect > w.toFloat() / h
+            if (wider == (mode == 0)) { cw = w; ch = (w / aspect).toInt() } else { ch = h; cw = (h * aspect).toInt() }
+        }
+        for (i in 0 until childCount) getChildAt(i).measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            val left = (r - l - c.measuredWidth) / 2
+            val top = (b - t - c.measuredHeight) / 2
+            c.layout(left, top, left + c.measuredWidth, top + c.measuredHeight)
+        }
+    }
+}
 
 private fun clock(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
@@ -180,6 +213,7 @@ fun PlayerScreen(screen: Screen.Player) {
                 if (type == "series" && screen.meta.id.startsWith("tt")) SkipSegments.learnSeek(repo.prefs, screen.meta.id, from, to)
             },
             onEnded = { handleEnd() },
+            forced = screen.forced,
         )
     }
     holder[0] = controller
@@ -397,11 +431,14 @@ fun PlayerScreen(screen: Screen.Player) {
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
+            update = { frame ->
+                frame.aspect = controller.videoAspect
+                frame.mode = settings.pictureMode
+            },
             factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                VideoFrame(ctx).apply {
                     keepScreenOn = true
-                    controller.exo.setVideoSurfaceView(this)
+                    addView(SurfaceView(ctx).apply { controller.exo.setVideoSurfaceView(this) })
                 }
             },
         )
@@ -546,6 +583,8 @@ fun PlayerScreen(screen: Screen.Player) {
                 text = controller.textTracks.sortedBy { if (com.parcstream.tv.domain.Languages.trackIs(it.language, it.label, settings.language)) 0 else 1 },
                 externalLabels = controller.externalOptions.sortedBy { if (iso3(it.lang) == settings.language) 0 else 1 }.map { it.lang to it },
                 speed = controller.speed,
+                picture = settings.pictureMode,
+                onPicture = { m -> repo.prefs.update { it.copy(pictureMode = m) } },
                 nextLabel = nextVideo?.let { v -> listOfNotNull(v.season?.let { "S$it" }, v.episode?.let { "E$it" }).joinToString(" · ") + " " + v.label },
                 onNext = { menu = MenuKind.None; goNext(false) },
                 onEpisodes = if (type == "series") ({
@@ -641,6 +680,8 @@ private fun TrackMenu(
     text: List<TrackOption>,
     externalLabels: List<Pair<String, com.parcstream.tv.data.Subtitle>>,
     speed: Float,
+    picture: Int,
+    onPicture: (Int) -> Unit,
     nextLabel: String?,
     onNext: () -> Unit,
     onEpisodes: (() -> Unit)?,
@@ -667,9 +708,9 @@ private fun TrackMenu(
         opened = true
     }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.width(540.dp).fillMaxSize().background(Parc.Background).padding(24.dp)) {
+        Column(Modifier.width(620.dp).fillMaxSize().background(Parc.Background).padding(24.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((k, label) in listOf(MenuKind.Audio to "Audio", MenuKind.Subtitles to "Subtitles", MenuKind.Sync to "Sync", MenuKind.Speed to "Speed", MenuKind.Sleep to "Sleep")) {
+                for ((k, label) in listOf(MenuKind.Audio to "Audio", MenuKind.Subtitles to "Subtitles", MenuKind.Sync to "Sync", MenuKind.Speed to "Speed", MenuKind.Picture to "Picture", MenuKind.Sleep to "Sleep")) {
                     ParcButton(label, { onKind(k) }, primary = k == kind)
                 }
             }
@@ -719,6 +760,11 @@ private fun TrackMenu(
                     }
                     MenuKind.Speed -> items(listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) { v ->
                         ParcButton((if (v == speed) "✓ " else "") + "${v}x", { onSpeed(v) }, Modifier.fillMaxWidth().then(if (v == speed) Modifier.focusRequester(firstFocus) else Modifier))
+                    }
+                    MenuKind.Picture -> {
+                        items(listOf(0 to "Fit  ·  the film's own shape, black bars if needed", 1 to "Zoom  ·  fill the screen, crop the edges", 2 to "Stretch  ·  fill the screen, distorts the picture")) { (m, label) ->
+                            ParcButton((if (m == picture) "✓ " else "") + label, { onPicture(m) }, Modifier.fillMaxWidth().then(if (m == picture) Modifier.focusRequester(firstFocus) else Modifier))
+                        }
                     }
                     MenuKind.Sleep -> items(listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 60 to "1 hour", 90 to "90 minutes")) { (m, label) ->
                         ParcButton(label, { onSleep(m) }, Modifier.fillMaxWidth().then(if (m == 0) Modifier.focusRequester(firstFocus) else Modifier))
