@@ -117,6 +117,7 @@ class PlayerController(
 
     private var current: Stream = initial
     private var videoDecoder: String? = null
+    private val errorTimes = ArrayDeque<Long>()
     private var switches = 0
     private val tried = mutableSetOf<String>().also { s -> initial.url?.let { s += it } }
     private var stallStartedAt = 0L
@@ -299,6 +300,20 @@ class PlayerController(
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        val code = error.errorCodeName.removePrefix("ERROR_CODE_")
+        val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        // Only names go in the log: error messages can carry the debrid link.
+        PlaybackLog.add("$clock  error $code (${error.cause?.javaClass?.simpleName ?: "?"}) · ${mediaInfo?.height?.let { "${it}p" } ?: "?"} · ${mediaInfo?.audio ?: "?"} · ${decoderLabel()}")
+        // A hand-picked stream can't be swapped, so try it again a couple of times before giving up.
+        if (forced) {
+            val now = System.currentTimeMillis()
+            while (errorTimes.isNotEmpty() && now - errorTimes.first() > 60_000) errorTimes.removeFirst()
+            if (errorTimes.size < 2) {
+                errorTimes.addLast(now)
+                handler.postDelayed({ exo.prepare() }, 1_500)
+                return
+            }
+        }
         if (forced || !switchToBackup()) {
             onFatal(
                 when (error.errorCode) {
@@ -307,7 +322,7 @@ class PlayerController(
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "The connection dropped. Check your Wi-Fi and try again."
                     else -> if (forced) "This stream stopped working. Pick another one." else "This stream stopped working and no backups were left."
-                },
+                } + " (${code})",
             )
         }
     }
