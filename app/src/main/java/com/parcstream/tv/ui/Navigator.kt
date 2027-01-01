@@ -34,6 +34,8 @@ sealed class Screen(val key: String) {
         val stream: Stream,
         val streams: List<Stream>,
         val startMs: Long?,
+        /** The viewer picked this stream by hand: never swap it for a backup, however slow it is. */
+        val forced: Boolean = false,
     ) : Screen("player:${meta.id}:${video?.id}")
 
     val isTab: Boolean get() = this is Home || this is Movies || this is Series || this is NewThisWeek || this is MyList || this is Search || this is Settings

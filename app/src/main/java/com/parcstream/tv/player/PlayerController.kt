@@ -71,6 +71,7 @@ class PlayerController(
     private val onUserSeek: (from: Long, to: Long) -> Unit = { _, _ -> },
     initialAudioDelayMs: Int = 0,
     initialSubtitleDelayMs: Int = 0,
+    private val forced: Boolean = false,
 ) : Player.Listener {
 
     private val audioDelay = AudioDelay().also { it.set(initialAudioDelayMs) }
@@ -106,11 +107,16 @@ class PlayerController(
     var speed by mutableStateOf(1f)
         private set
 
+    /** Width / height of the picture as it should look (pixel shape included); 0 until known. */
+    var videoAspect by mutableStateOf(0f)
+        private set
+
     /** False until the first picture is ready, and again while a backup stream starts. */
     var started by mutableStateOf(false)
         private set
 
     private var current: Stream = initial
+    private var videoDecoder: String? = null
     private var switches = 0
     private val tried = mutableSetOf<String>().also { s -> initial.url?.let { s += it } }
     private var stallStartedAt = 0L
@@ -172,19 +178,23 @@ class PlayerController(
             .build()
 
         // Disk-cached source with the add-on's request headers; the meter learns how fast this connection is.
-        val dataSource = StreamTools.cachedFactory(activity, initial.behaviorHints?.proxyHeaders?.request.orEmpty(), meter)
+        val dataSource = StreamTools.cachedFactory(activity, initial.behaviorHints?.proxyHeaders?.request.orEmpty(), meter, writable = false)
         exo = ExoPlayer.Builder(activity, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(loadControl)
             .build()
             .also { it.addListener(this) }
         exo.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                videoDecoder = decoderName
+            }
+
             override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 if (droppedFrames < 3) return
                 val text = exo.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                 val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
                 val h = mediaInfo?.height
-                PlaybackLog.add("$clock  $droppedFrames frames in ${elapsedMs / 1000}s · subtitles ${if (text) "on" else "off"} · ${if (h != null) "${h}p" else "?"} · ${mediaInfo?.audio ?: "?"}${if (mediaInfo?.passthrough == true) " passthrough" else ""}")
+                PlaybackLog.add("$clock  $droppedFrames frames in ${elapsedMs / 1000}s · subtitles ${if (text) "on" else "off"} · ${if (h != null) "${h}p" else "?"} · ${mediaInfo?.audio ?: "?"}${if (mediaInfo?.passthrough == true) " passthrough" else ""} · ${decoderLabel()} · ${mediaInfo?.frameRate?.let { "%.3g".format(it) } ?: "?"} fps on ${mediaInfo?.refreshRate?.let { "%.1f".format(it) } ?: "?"} Hz")
             }
         })
         // Subtitles start off; the matching language is switched on once tracks are known.
@@ -195,6 +205,13 @@ class PlayerController(
 
         load(initial, startMs ?: 0L)
         handler.postDelayed(watchdog, 1000)
+    }
+
+    /** "hw" or "SOFTWARE" plus the decoder's name, to tell a slow software decoder from a hardware one. */
+    private fun decoderLabel(): String {
+        val name = videoDecoder ?: return "decoder ?"
+        val software = name.startsWith("OMX.google.", true) || name.startsWith("c2.android.", true) || name.contains(".sw.", true)
+        return (if (software) "SOFTWARE " else "hw ") + name
     }
 
     private fun load(stream: Stream, positionMs: Long, subtitle: Subtitle? = null) {
@@ -233,15 +250,17 @@ class PlayerController(
 
     /**
      * A stream that never starts, buffers for a long stretch, or keeps stalling is swapped
-     * for the next one: 45 s to start, 20 s in one stall, or 3 stalls within 2 minutes.
+     * for the next one: 60 s to start, 30 s in one stall, or 4 stalls within 3 minutes.
+     * A stream the viewer picked by hand is never swapped.
      */
     private fun checkHealth() {
+        if (forced) return
         val now = System.currentTimeMillis()
-        if (!firstFrame && now - startedAt > 45_000) {
+        if (!firstFrame && now - startedAt > 60_000) {
             if (!switchToBackup()) startedAt = now
             return
         }
-        if (stallStartedAt != 0L && now - stallStartedAt > 20_000) {
+        if (stallStartedAt != 0L && now - stallStartedAt > 30_000) {
             if (!switchToBackup()) stallStartedAt = now
         }
     }
@@ -262,8 +281,8 @@ class PlayerController(
                 stallStartedAt = System.currentTimeMillis()
                 val now = stallStartedAt
                 stallTimes.addLast(now)
-                while (stallTimes.isNotEmpty() && now - stallTimes.first() > 120_000) stallTimes.removeFirst()
-                if (stallTimes.size >= 3) switchToBackup()
+                while (stallTimes.isNotEmpty() && now - stallTimes.first() > 180_000) stallTimes.removeFirst()
+                if (stallTimes.size >= 4 && !forced) switchToBackup()
             }
         } else if (!isBuffering) {
             stallStartedAt = 0L
@@ -271,19 +290,23 @@ class PlayerController(
         if (state == Player.STATE_ENDED) onEnded()
     }
 
+    override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+        videoAspect = if (size.width > 0 && size.height > 0) size.width * size.pixelWidthHeightRatio / size.height else 0f
+    }
+
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         playing = isPlaying
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        if (!switchToBackup()) {
+        if (forced || !switchToBackup()) {
             onFatal(
                 when (error.errorCode) {
                     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "This TV can't play this file. Try another stream."
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "The connection dropped. Check your Wi-Fi and try again."
-                    else -> "This stream stopped working and no backups were left."
+                    else -> if (forced) "This stream stopped working. Pick another one." else "This stream stopped working and no backups were left."
                 },
             )
         }

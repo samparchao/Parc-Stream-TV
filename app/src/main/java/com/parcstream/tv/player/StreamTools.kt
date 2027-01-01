@@ -53,10 +53,13 @@ object StreamTools {
             .setDefaultRequestProperties(headers)
             .setTransferListener(listener)
 
-    /** Reads from the disk cache first, then the network; whatever is read gets cached. */
-    fun cachedFactory(context: Context, headers: Map<String, String>, listener: TransferListener?): CacheDataSource.Factory =
+    /** Reads from the disk cache first, then the network; whatever is read gets cached (unless [writable] is off). */
+    fun cachedFactory(context: Context, headers: Map<String, String>, listener: TransferListener?, writable: Boolean = true): CacheDataSource.Factory =
         CacheDataSource.Factory()
             .setCache(cache(context))
+            // While watching, only read what the preload already saved: writing every byte to a
+            // Fire TV's slow storage competes with the decoder. Preloading itself still writes.
+            .apply { if (!writable) setCacheWriteDataSinkFactory(null) }
             .setUpstreamDataSourceFactory(DefaultDataSource.Factory(context, httpFactory(headers, listener)))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
